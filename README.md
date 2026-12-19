@@ -11,6 +11,7 @@ A chill rhythm runner for YouTube Music. The road is built live from the song yo
 ## Controls
 
 - `←` `→` or `A` `D`: change lane
+- `1` `2` `3`: jump straight to a lane, Guitar Hero style (the colored pads on the catch line)
 - `↑` / `W` / `Space`: jump to the upper level (tap = short jump, hold = keep flying); `↓` / `S`: land
 - Mouse: left/right picks the lane, moving it above the ship flies
 - `[` `]`: sync offset, if orbs feel early or late (saved)
@@ -36,13 +37,15 @@ Any controller with the standard mapping (Xbox, DualShock/DualSense, Switch Pro 
 
 ## Settings (⚙)
 
-Everything applies instantly and is saved: mode, upper level on/off, glass gates (auto / on / off), note density, speed, lane shuffling, hills (flat / soft / normal / steep), glass or neon orbs, dive effects, screen shake, horizon equalizer, album art background, hints, mouse control and audio sync.
+Everything applies instantly and is saved: mode, upper level on/off, glass gates (auto / on / off), note density, speed, lane shuffling, hills (flat / soft / normal / steep), bends (straight / soft / normal / strong), orb colors (by lane / by sound), glass or neon orbs, dive effects, screen shake, horizon equalizer, album art background, hints, mouse control and audio sync.
 - **Mode** button: *Chill* (orbs only, nothing can hurt you) or *Flow* (denser notes, steeper hills, more flying, gates you can dodge or jump over)
 
 ## The road
 
 - Hills follow the music: louder-than-usual parts (drops) dive downhill, calm parts climb, and rolling hills on top grow with the energy. Diving brings speed lines and a warmer sky.
 - Some orbs float on an upper level (a light beam and a ring on the road mark them), Beat Saber style. An arrow at the ship hints when the next orb is on the other level.
+- The road bends left and right; the swing grows with the energy, and the sun and sky slide as you turn.
+- Orbs are colored per lane by default (left pink, middle cyan, right yellow), or by sound in settings.
 - The band-to-lane layout changes every 16 notes.
 
 ## How it works

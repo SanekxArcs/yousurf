@@ -22,6 +22,8 @@
     speed: 'normal',
     layouts: true, // shuffle lanes every phrase
     hills: 'normal',
+    turns: 'normal', // left / right bends
+    colors: 'lane', // orb colors: fixed per lane or by sound
     orbs: 'glass',
     fx: true, // dive effects
     shake: true,
@@ -183,6 +185,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
     { key: 'layouts', label: 'Shuffle lanes', help: 'New lane layout every 16 notes', type: 'toggle' },
     { section: 'Road & look' },
     { key: 'hills', label: 'Hills', type: 'seg', options: [['off', 'Flat'], ['soft', 'Soft'], ['normal', 'Normal'], ['steep', 'Steep']] },
+    { key: 'turns', label: 'Bends', help: 'How much the road swings left and right', type: 'seg', options: [['off', 'Straight'], ['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']] },
+    { key: 'colors', label: 'Orb colors', help: 'Per lane (keys 1 2 3) or by sound: bass, mids, highs', type: 'seg', options: [['lane', 'By lane'], ['band', 'By sound']] },
     { key: 'orbs', label: 'Orbs', type: 'seg', options: [['glass', 'Glass'], ['glow', 'Neon']] },
     { key: 'fx', label: 'Dive effects', help: 'Speed lines, zoom and pink sky on drops', type: 'toggle' },
     { key: 'shake', label: 'Screen shake', type: 'toggle' },
@@ -329,7 +333,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
       el(
         'div',
         { class: 'keys' },
-        el('b', { text: '← →' }), ' or ', el('b', { text: 'A D' }), ': lane', el('br'),
+        el('b', { text: '← →' }), ' or ', el('b', { text: 'A D' }), ': lane · ', el('b', { text: '1 2 3' }), ': jump to lane', el('br'),
         el('b', { text: '↑ W Space' }), ': jump, hold to fly · ', el('b', { text: '↓ S' }), ': land', el('br'),
         el('b', { text: '[ ]' }), ': sync · ', el('b', { text: 'O' }), ': settings · ', el('b', { text: 'Esc' }), ': close'
       )
@@ -745,6 +749,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
         } else if (k === 'KeyO') togglePanel();
         else handled = false;
       } else if (k === 'KeyP') setPaused(!paused);
+      else if (/^(Digit|Numpad)[123]$/.test(k)) game && game.lane(Number(k.slice(-1)) - 1);
       else if (k === 'ArrowLeft' || k === 'KeyA') game && game.move(-1);
       else if (k === 'ArrowRight' || k === 'KeyD') game && game.move(1);
       else if (k === 'ArrowUp' || k === 'KeyW' || k === 'Space') game && !e.repeat && game.up(true);

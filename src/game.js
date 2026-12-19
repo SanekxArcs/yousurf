@@ -24,11 +24,11 @@
   const MODES = {
     chill: {
       label: 'Chill', hint: 'Only orbs. Nothing can hurt you.',
-      k: 2.1, minGap: 0.26, bandGap: 0.34, speed: 7, steep: 2.4, wave: 0.16, blocks: false, airK: 3.4, airRun: 2,
+      k: 2.1, minGap: 0.26, bandGap: 0.34, speed: 7, steep: 2.4, wave: 0.16, turn: 0.26, blocks: false, airK: 3.4, airRun: 2,
     },
     flow: {
       label: 'Flow', hint: 'Denser notes, steeper hills, more flying, gates to dodge or jump.',
-      k: 1.5, minGap: 0.14, bandGap: 0.2, speed: 9, steep: 3.2, wave: 0.22, blocks: true, airK: 2.6, airRun: 4,
+      k: 1.5, minGap: 0.14, bandGap: 0.2, speed: 9, steep: 3.2, wave: 0.22, turn: 0.34, blocks: true, airK: 2.6, airRun: 4,
     },
   };
   YS.MODES = MODES;
@@ -68,61 +68,99 @@
     return c;
   }
 
-  /** A glass marble, Smash Hit style: clear body, tinted fresnel rim, specular highlight. */
+  /**
+   * A glass marble, Smash Hit style, shaded so it reads as a ball, not a disc:
+   * lit from the upper left, a dark core edge on the far side, the sunset horizon
+   * reflected across its belly, light focused through it at the bottom, and a sharp highlight.
+   */
   function glassSprite(color) {
-    const S = 128;
+    const S = 192;
     const r = S / 2;
-    const R = r * 0.9;
+    const R = r * 0.92;
     const c = document.createElement('canvas');
     c.width = c.height = S;
     const x = c.getContext('2d');
-    // Body: almost clear in the middle, denser tint towards the edge (fresnel).
-    let g = x.createRadialGradient(r - R * 0.2, r - R * 0.25, R * 0.05, r, r, R);
-    g.addColorStop(0, rgba(color, 0.06));
-    g.addColorStop(0.6, rgba(color, 0.16));
-    g.addColorStop(0.88, rgba(color, 0.5));
-    g.addColorStop(1, rgba(color, 0.9));
-    x.fillStyle = g;
+    const n = parseInt(color.slice(1), 16);
+    const [cr, cg, cb] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const tint = (k, a) => `rgba(${Math.round(cr * k)},${Math.round(cg * k)},${Math.round(cb * k)},${a})`;
+    x.save();
     x.beginPath();
     x.arc(r, r, R, 0, Math.PI * 2);
-    x.fill();
-    // Light refracted through the ball, gathered at the bottom.
-    g = x.createRadialGradient(r + R * 0.2, r + R * 0.42, 0, r + R * 0.2, r + R * 0.42, R * 0.55);
-    g.addColorStop(0, 'rgba(255,255,255,0.55)');
-    g.addColorStop(0.4, rgba(color, 0.35));
-    g.addColorStop(1, rgba(color, 0));
+    x.clip();
+
+    // Volume: bright tinted glass towards the light, deep tint at the far edge.
+    let g = x.createRadialGradient(r - R * 0.35, r - R * 0.4, R * 0.05, r, r, R);
+    g.addColorStop(0, tint(1.15, 0.35));
+    g.addColorStop(0.45, tint(0.9, 0.42));
+    g.addColorStop(0.8, tint(0.55, 0.7));
+    g.addColorStop(1, tint(0.3, 0.95));
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+
+    // Reflected world, squashed by the curvature: dark sky up top, a hot horizon line, the road below.
+    const hy = r + R * 0.12;
+    g = x.createLinearGradient(0, r - R, 0, r + R);
+    g.addColorStop(0, 'rgba(20,8,50,0.35)');
+    g.addColorStop((hy - (r - R)) / (2 * R) - 0.08, 'rgba(120,50,150,0.15)');
+    g.addColorStop((hy - (r - R)) / (2 * R), 'rgba(255,170,200,0.55)');
+    g.addColorStop((hy - (r - R)) / (2 * R) + 0.05, 'rgba(60,20,90,0.25)');
+    g.addColorStop(1, 'rgba(10,4,30,0.45)');
     x.fillStyle = g;
     x.beginPath();
-    x.arc(r, r, R, 0, Math.PI * 2);
+    x.ellipse(r, r, R, R, 0, 0, Math.PI * 2);
     x.fill();
-    // Thin bright rim.
-    x.strokeStyle = 'rgba(255,255,255,0.55)';
-    x.lineWidth = S * 0.018;
+
+    // Light focused through the ball onto its lower inside (caustic).
+    g = x.createRadialGradient(r + R * 0.22, r + R * 0.5, 0, r + R * 0.22, r + R * 0.5, R * 0.5);
+    g.addColorStop(0, 'rgba(255,255,255,0.75)');
+    g.addColorStop(0.35, tint(1.2, 0.55));
+    g.addColorStop(1, tint(1, 0));
+    x.globalCompositeOperation = 'lighter';
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+    x.globalCompositeOperation = 'source-over';
+
+    // Shadow side: lower right turns away from the light.
+    g = x.createRadialGradient(r - R * 0.45, r - R * 0.5, R * 0.6, r - R * 0.2, r - R * 0.2, R * 1.45);
+    g.addColorStop(0, 'rgba(10,0,30,0)');
+    g.addColorStop(1, 'rgba(10,0,30,0.55)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, S, S);
+    x.restore();
+
+    // Fresnel rim: thin and bright, strongest on the lit side.
+    g = x.createLinearGradient(r - R, r - R, r + R, r + R);
+    g.addColorStop(0, 'rgba(255,255,255,0.85)');
+    g.addColorStop(0.5, tint(1.3, 0.55));
+    g.addColorStop(1, 'rgba(255,255,255,0.25)');
+    x.strokeStyle = g;
+    x.lineWidth = S * 0.022;
     x.beginPath();
     x.arc(r, r, R - x.lineWidth / 2, 0, Math.PI * 2);
     x.stroke();
-    // Warm reflection of the sun along the top edge.
-    x.strokeStyle = 'rgba(255,190,215,0.5)';
-    x.lineWidth = S * 0.03;
-    x.beginPath();
-    x.arc(r, r, R * 0.8, Math.PI * 1.15, Math.PI * 1.85);
-    x.stroke();
-    // Specular highlight.
+
+    // Window-like highlight: a soft glow and a sharp core.
     x.save();
-    x.translate(r - R * 0.36, r - R * 0.42);
-    x.rotate(-0.6);
-    g = x.createRadialGradient(0, 0, 0, 0, 0, R * 0.32);
-    g.addColorStop(0, 'rgba(255,255,255,0.95)');
+    x.translate(r - R * 0.38, r - R * 0.45);
+    x.rotate(-0.65);
+    g = x.createRadialGradient(0, 0, 0, 0, 0, R * 0.36);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.35)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     x.fillStyle = g;
-    x.scale(1, 0.55);
+    x.scale(1, 0.5);
     x.beginPath();
-    x.arc(0, 0, R * 0.32, 0, Math.PI * 2);
+    x.arc(0, 0, R * 0.36, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = 'rgba(255,255,255,0.95)';
+    x.beginPath();
+    x.arc(0, 0, R * 0.12, 0, Math.PI * 2);
     x.fill();
     x.restore();
-    x.fillStyle = 'rgba(255,255,255,0.9)';
+    // Small second glint where the light leaves the ball.
+    x.fillStyle = 'rgba(255,255,255,0.8)';
     x.beginPath();
-    x.arc(r + R * 0.42, r + R * 0.3, R * 0.05, 0, Math.PI * 2);
+    x.arc(r + R * 0.48, r + R * 0.36, R * 0.045, 0, Math.PI * 2);
     x.fill();
     return c;
   }
@@ -145,6 +183,10 @@
       this.glass = COLORS.map(glassSprite);
       this.softSprite = glowSprite('#b18cff');
       this.redSprite = glowSprite('#ff4d6d');
+      // Unit-circle radial gradient, scaled per orb for the contact shadow.
+      this.shadowGrad = this.g.createRadialGradient(0, 0, 0, 0, 0, 1);
+      this.shadowGrad.addColorStop(0, 'rgba(4,0,16,0.9)');
+      this.shadowGrad.addColorStop(1, 'rgba(4,0,16,0)');
       this.stars = Array.from({ length: 150 }, () => ({
         x: Math.random(),
         y: Math.random(),
@@ -153,7 +195,7 @@
       }));
       this.mode = 'chill';
       this.opts = {
-        air: true, gates: 'auto', speed: 'normal', hills: 'normal', layouts: true,
+        air: true, gates: 'auto', speed: 'normal', hills: 'normal', turns: 'normal', colors: 'lane', layouts: true,
         orbs: 'glass', fx: true, shake: true, eq: true, hints: true, mouse: true,
       };
       this.applyCfg();
@@ -168,7 +210,6 @@
       this.H = 0;
       this.F = 1;
       this.hor = 0;
-      this.curve = 0;
       this.hill = 0;
       this.startAt = 0;
       this.lastNoteAt = 0;
@@ -217,6 +258,14 @@
       this.track = [];
       this.hCum = 0;
       this.hNow = undefined;
+      // Left/right bends: the road's heading swings with the music and is integrated into a lateral offset.
+      this.turnPhase = Math.random() * 6.28;
+      this.headS = 0;
+      this.xCum = 0;
+      this.xNow = undefined;
+      this.headNow = 0;
+      this.turnRate = 0;
+      this.tr = { h: 0, x: 0, hd: 0 };
       this.wavePhase = 0;
       this.travel = 0;
       this.nowT = 0;
@@ -254,11 +303,13 @@
       const o = this.opts;
       const speed = { slow: 0.8, normal: 1, fast: 1.25 }[o.speed] || 1;
       const hills = { off: 0, soft: 0.5, normal: 1, steep: 1.5 }[o.hills] ?? 1;
+      const turns = { off: 0, soft: 0.5, normal: 1, strong: 1.5 }[o.turns] ?? 1;
       this.cfg = {
         ...m,
         speed: m.speed * speed,
         steep: m.steep * hills,
         wave: m.wave * hills,
+        turn: m.turn * turns,
         blocks: o.gates === 'on' ? true : o.gates === 'off' ? false : m.blocks,
       };
     }
@@ -287,6 +338,12 @@
     move(dir) {
       this.keyInput();
       this.targetX = clamp(Math.round(this.targetX) + dir, -1, 1);
+    }
+
+    /** Number keys, Guitar Hero style: jump straight to lane 0, 1 or 2. */
+    lane(i) {
+      this.keyInput();
+      this.targetX = clamp(i - 1, -1, 1);
     }
 
     /** Up pressed: jump. Held: keep flying. */
@@ -322,7 +379,8 @@
       }
       const r = this.canvas.getBoundingClientRect();
       this.mouseMode = true;
-      this.targetX = clamp((clientX - r.left - this.W / 2) / (this.F / Z0), -1, 1);
+      const roadX = this.W ? this.proj(0, 0, Z0).x : this.W / 2;
+      this.targetX = clamp((clientX - r.left - roadX) / (this.F / Z0), -1, 1);
       // Mouse above the ship's road line (with a little dead zone) = fly.
       this.mouseUp = clientY - r.top < this.groundY - (this.F / Z0) * 0.55;
     }
@@ -360,7 +418,9 @@
       for (const o of this.notes) {
         if (o.kind === 'block' && o.lane === lane && Math.abs(o.t - n.t) < 0.35) o.dead = true;
       }
-      const note = { t: n.t, lane, band: n.band, kind: 'orb', air, state: 0 };
+      // Color: fixed per lane (Guitar Hero style) or by sound (bass / mids / highs).
+      const c = this.opts.colors === 'band' ? n.band : lane;
+      const note = { t: n.t, lane, band: n.band, c, kind: 'orb', air, state: 0 };
       this.notes.push(note);
       this.prevNote = note;
       this.lastNoteAt = this.engine.ctx.currentTime;
@@ -401,31 +461,57 @@
       // Extra low-pass on the slope: no kinks, only smooth crests and valleys.
       this.slopeS = lerp(this.slopeS, slope, 1 - Math.exp(-dt / 0.45));
       this.hCum += this.slopeS * dt * this.cfg.speed;
-      this.track.push({ t: f.t, h: this.hCum });
+      // Bends: a slow swing whose size and pace follow the energy; it holds still in silence.
+      if (!silent) {
+        this.turnPhase += dt * (0.22 + 0.5 * this.intFast);
+        const p = this.turnPhase;
+        const target = this.cfg.turn * (0.45 + 0.8 * this.intFast) * (0.75 * Math.sin(p) + 0.25 * Math.sin(p * 2.7 + 1.3));
+        this.headS = lerp(this.headS, target, 1 - Math.exp(-dt / 0.8));
+      }
+      this.xCum += this.headS * dt * this.cfg.speed;
+      this.track.push({ t: f.t, h: this.hCum, x: this.xCum, hd: this.headS });
     }
 
-    /** Road height (world units) at heard time t. */
-    heightAt(t) {
+    /** Road height, lateral offset and heading at heard time t (reuses one object). */
+    trackAt(t) {
+      const out = this.tr;
       const tr = this.track;
       const n = tr.length;
-      if (!n) return 0;
-      if (t <= tr[0].t) return tr[0].h;
-      if (t >= tr[n - 1].t) return tr[n - 1].h;
-      let lo = 0;
-      let hi = n - 1;
-      while (hi - lo > 1) {
-        const mid = (lo + hi) >> 1;
-        if (tr[mid].t <= t) lo = mid;
-        else hi = mid;
+      if (!n) {
+        out.h = out.x = out.hd = 0;
+        return out;
       }
-      const a = tr[lo];
-      const b = tr[hi];
-      return a.h + ((b.h - a.h) * (t - a.t)) / (b.t - a.t || 1);
+      let a = tr[0];
+      let b = a;
+      let k = 0;
+      if (t >= tr[n - 1].t) {
+        // Past the newest sample: keep going straight along the last heading.
+        a = b = tr[n - 1];
+        out.h = a.h;
+        out.x = a.x + a.hd * (t - a.t) * this.cfg.speed;
+        out.hd = a.hd;
+        return out;
+      }
+      if (t > a.t) {
+        let lo = 0;
+        let hi = n - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (tr[mid].t <= t) lo = mid;
+          else hi = mid;
+        }
+        a = tr[lo];
+        b = tr[hi];
+        k = (t - a.t) / (b.t - a.t || 1);
+      }
+      out.h = a.h + (b.h - a.h) * k;
+      out.x = a.x + (b.x - a.x) * k;
+      out.hd = a.hd + (b.hd - a.hd) * k;
+      return out;
     }
 
-    /** Road height at depth z, relative to the road under the camera. */
-    roadY(z) {
-      return this.heightAt(this.nowT + (z - Z0) / this.cfg.speed) - this.hNow;
+    heightAt(t) {
+      return this.trackAt(t).h;
     }
 
     // ---- loop --------------------------------------------------------------
@@ -491,14 +577,22 @@
         for (let i = 0; i < this.bars.length; i++) this.bars[i] = lerp(this.bars[i], f.bars[i], b);
       }
 
-      // A slow, lazy curve; hills come from the music.
-      this.curve = 0.0032 * Math.sin(now * 0.11) + 0.0014 * Math.sin(now * 0.053 + 2.1);
       // The camera rides the road (it sits Z0 behind the player), and pitches with
       // the slope around the player, so climbs and drops feel physical.
       this.nowT = now;
       const camT = now - Z0 / this.cfg.speed;
-      const target = this.heightAt(camT);
-      this.hNow = this.hNow === undefined || !Number.isFinite(this.hNow) ? target : lerp(this.hNow, target, 1 - Math.exp(-dt * 8));
+      const cam = this.trackAt(camT);
+      const target = cam.h;
+      const camX = cam.x;
+      const camHd = cam.hd;
+      const follow = 1 - Math.exp(-dt * 8);
+      const fresh = this.hNow === undefined || !Number.isFinite(this.hNow);
+      this.hNow = fresh ? target : lerp(this.hNow, target, follow);
+      // The camera sits on the road and looks along it, so bends sweep the horizon sideways.
+      this.xNow = fresh || !Number.isFinite(this.xNow) ? camX : lerp(this.xNow, camX, follow);
+      const prevHead = this.headNow;
+      this.headNow = lerp(this.headNow, camHd, 1 - Math.exp(-dt * 4));
+      this.turnRate = lerp(this.turnRate, dt > 0 ? (this.headNow - prevHead) / dt : 0, 1 - Math.exp(-dt * 3));
       while (this.track.length > 2 && this.track[1].t < camT - 1) this.track.shift();
       const slope = (this.heightAt(now + 0.5) - this.hNow) / (Z0 + 0.5 * this.cfg.speed);
       this.pitch = lerp(this.pitch, clamp(slope, -0.4, 0.4), 1 - Math.exp(-dt * 3));
@@ -575,13 +669,13 @@
       this.maxCombo = Math.max(this.maxCombo, this.combo);
       const pts = 10 * this.mult();
       this.score += pts;
-      this.glowBand = n.band;
+      this.glowBand = n.c;
       if (this.onFx) this.onFx(this.combo % 25 === 0 ? 'milestone' : 'hit');
       this.pulse = 1;
-      const c = COLORS[n.band];
+      const c = COLORS[n.c];
       const { x, y } = this.ps;
       // Glass breaks into shards; neon orbs burst into sparks.
-      this.shatter(x, y - this.ps.s * 0.1, c, n.band, this.opts.orbs === 'glow' ? 0 : 14, this.opts.orbs === 'glow' ? 14 : 5);
+      this.shatter(x, y - this.ps.s * 0.1, c, n.c, this.opts.orbs === 'glow' ? 0 : 14, this.opts.orbs === 'glow' ? 14 : 5);
       this.popups.push({ text: `+${pts}`, x: x + (Math.random() - 0.5) * 30, y: y - 50, life: 0.8, max: 0.8, color: c, size: 18 });
       if (this.combo % 25 === 0) {
         this.popups.push({ text: `${this.combo} combo!`, x: this.W / 2, y: this.H * 0.3, life: 1.4, max: 1.4, color: '#ffffff', size: 34 });
@@ -622,13 +716,20 @@
     // ---- rendering ---------------------------------------------------------
 
     proj(x, y, z) {
-      const dz = z > Z0 ? z - Z0 : 0;
+      const tr = this.trackAt(this.nowT + (z - Z0) / this.cfg.speed);
       const s = this.F / z;
+      // Lateral offset relative to the camera's position and heading.
+      const rx = tr.x - (this.xNow || 0) - this.headNow * z;
       return {
-        x: this.W / 2 + (x + this.curve * dz * dz) * s,
-        y: this.hor + (this.camH - y - this.roadY(z)) * s,
+        x: this.W / 2 + (x + rx) * s,
+        y: this.hor + (this.camH - y - (tr.h - this.hNow)) * s,
         s,
       };
+    }
+
+    /** Screen x of things infinitely far away (sun, stars, grid): they swing opposite to the heading. */
+    vpx() {
+      return this.W / 2 - clamp(this.headNow, -0.6, 0.6) * this.F;
     }
 
     /** True when the road surface at depth z is hidden behind a nearer crest. */
@@ -685,16 +786,18 @@
       }
 
       g.fillStyle = '#ffffff';
+      const skyShift = this.vpx() - W / 2;
       for (const s of this.stars) {
         const tw = 0.35 + 0.65 * Math.abs(Math.sin(now * 0.7 + s.p));
         g.globalAlpha = tw * (0.3 + lvl.high * 0.5);
-        g.fillRect(s.x * W, s.y * hor * 0.92, s.r, s.r);
+        const sx = (((s.x * W + skyShift) % W) + W) % W;
+        g.fillRect(sx, s.y * hor * 0.92, s.r, s.r);
       }
       g.globalAlpha = 1;
 
       // Sun, breathing with the bass.
       const R = Math.min(W, H) * 0.17 * (1 + lvl.low * 0.06);
-      const cx = W / 2;
+      const cx = this.vpx();
       const cy = hor - R * 0.28;
       g.globalCompositeOperation = 'lighter';
       g.globalAlpha = 0.22 + lvl.low * 0.22;
@@ -751,10 +854,11 @@
       g.strokeStyle = 'rgba(177,140,255,0.12)';
       g.lineWidth = 1;
       g.beginPath();
+      const vx = this.vpx();
       for (let i = -16; i <= 16; i++) {
         const x = i * 1.6;
-        g.moveTo(W / 2 + (x * F) / NEAR, hor + (this.camH * F) / NEAR);
-        g.lineTo(W / 2 + (x * F) / 80, hor + (this.camH * F) / 80);
+        g.moveTo(vx + (x * F) / NEAR, hor + (this.camH * F) / NEAR);
+        g.lineTo(vx + (x * F) / 80, hor + (this.camH * F) / 80);
       }
       const step = 3;
       const off = this.travel % step;
@@ -847,8 +951,9 @@
         }
       };
       g.globalCompositeOperation = 'lighter';
+      const byLane = this.opts.colors !== 'band';
       rail('l', COLORS[0], this.lvl.low);
-      rail('r', COLORS[1], this.lvl.mid);
+      rail('r', byLane ? COLORS[2] : COLORS[1], this.lvl.mid);
 
       // Catch line.
       const a = this.proj(-HALF_W, 0, Z0);
@@ -859,6 +964,26 @@
       g.moveTo(a.x, a.y);
       g.lineTo(b.x, b.y);
       g.stroke();
+
+      // Strike pads on the catch line, Guitar Hero style: one per lane, the current one lit, keys 1 2 3 under them.
+      const cur = Math.round(this.px) + 1;
+      g.textAlign = 'center';
+      g.textBaseline = 'top';
+      for (let l = 0; l < 3; l++) {
+        const p = this.proj(l - 1, 0, Z0);
+        const col = byLane ? COLORS[l] : '#ffffff';
+        const on = l === cur;
+        g.strokeStyle = rgba(col, on ? 0.75 + this.pulse * 0.25 : 0.28);
+        g.lineWidth = on ? 3 : 2;
+        g.beginPath();
+        g.ellipse(p.x, p.y, p.s * 0.34, p.s * 0.075, 0, 0, Math.PI * 2);
+        g.stroke();
+        if (this.opts.hints) {
+          g.font = `700 ${Math.max(11, Math.round(p.s * 0.08))}px ${FONT}`;
+          g.fillStyle = rgba(col, on ? 0.8 : 0.4);
+          g.fillText(String(l + 1), p.x, p.y + p.s * 0.1);
+        }
+      }
       g.globalCompositeOperation = 'source-over';
     }
 
@@ -885,7 +1010,19 @@
           if (this.hidden(z, p.y)) continue; // behind a hill
           const size = 0.8 * p.s * grow * (1 + lv[n.band] * 0.12);
           const q = this.proj(x, 0, z);
-          const c = COLORS[n.band];
+          const c = COLORS[n.c];
+          g.globalCompositeOperation = 'lighter';
+          // Contact shadow on the road grounds the ball (fainter under floating ones).
+          g.globalCompositeOperation = 'source-over';
+          g.globalAlpha = alpha * (n.air ? 0.25 : 0.55);
+          g.fillStyle = this.shadowGrad;
+          g.save();
+          g.translate(q.x, q.y);
+          g.scale(size * 0.5, size * 0.12);
+          g.beginPath();
+          g.arc(0, 0, 1, 0, Math.PI * 2);
+          g.fill();
+          g.restore();
           g.globalCompositeOperation = 'lighter';
           if (born < 1) {
             // Birth ring expanding out of the haze.
@@ -916,21 +1053,21 @@
             // Classic neon orb.
             g.globalAlpha = alpha;
             const glow = size * 1.25;
-            g.drawImage(this.sprites[n.band], p.x - glow / 2, p.y - glow / 2, glow, glow);
+            g.drawImage(this.sprites[n.c], p.x - glow / 2, p.y - glow / 2, glow, glow);
           } else {
             // Soft colored halo so the glass still reads on a dark road, then the glass itself.
             g.globalAlpha = alpha * 0.5;
             const halo = size * 1.7;
-            g.drawImage(this.sprites[n.band], p.x - halo / 2, p.y - halo / 2, halo, halo);
+            g.drawImage(this.sprites[n.c], p.x - halo / 2, p.y - halo / 2, halo, halo);
             g.globalCompositeOperation = 'source-over';
             g.globalAlpha = alpha;
-            g.drawImage(this.glass[n.band], p.x - size / 2, p.y - size / 2, size, size);
+            g.drawImage(this.glass[n.c], p.x - size / 2, p.y - size / 2, size, size);
           }
           if (!n.air) {
             // Reflection on the road.
             g.globalCompositeOperation = 'lighter';
             g.globalAlpha = alpha * 0.25;
-            g.drawImage(this.sprites[n.band], q.x - size * 0.55, q.y - size * 0.1, size * 1.1, size * 0.2);
+            g.drawImage(this.sprites[n.c], q.x - size * 0.55, q.y - size * 0.1, size * 1.1, size * 0.2);
           }
         } else {
           if (this.hidden(z, this.proj(x, 0.62, z).y)) continue;
@@ -1008,7 +1145,8 @@
      */
     drawShip(now, bob) {
       const g = this.g;
-      const roll = clamp(-this.vx * 0.22, -0.55, 0.55);
+      // Bank with lane changes and lean into the bends.
+      const roll = clamp(-this.vx * 0.22 - this.turnRate * 1.4, -0.6, 0.6);
       const pitch = (this.py - this.lastPy || 0) * 4; // nose up while climbing to the upper level
       this.lastPy = this.py;
       const baseY = 0.16 + bob + this.py * AIR_Y;
@@ -1209,7 +1347,7 @@
         g.fillStyle = '#ffffff';
         const text = this.gamepad
           ? '🎮  Stick / D-pad move   ·   A or RT jump, hold to fly   ·   B land   ·   Y pause   ·   Start settings   ·   Back close'
-          : '← → move   ·   ↑ / W / Space jump, hold to fly   ·   P pause   ·   O settings   ·   Esc close';
+          : '← → or 1 2 3 lanes   ·   ↑ / W / Space jump, hold to fly   ·   P pause   ·   O settings   ·   Esc close';
         g.fillText(text, W / 2, H - 22);
         g.globalAlpha = 1;
       }
