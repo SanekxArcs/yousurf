@@ -1,0 +1,368 @@
+/*
+ * The 3D world (three.js): camera, ship, post-processing, and the parts of the scene
+ * (sky, road, scenery, notes, effects). Each part follows the current theme.
+ */
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import type { GameState, Note } from '../game/state';
+import { AIR_Y, CAM_BACK, ORB_Y, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
+import { GLOWS, PAINTS, makeEnvironment, radialTexture, shipGeometry } from './assets';
+import { Hud3D, type HudData } from './hud';
+import { Portal, type SongSign } from './portal';
+import { Fx } from './fx';
+import { Notes } from './notes';
+import { Road } from './road';
+import { Scenery } from './scenery';
+import { Sky } from './sky';
+import { fresh, type Part, Space, col } from './space';
+import { THEMES, type Theme } from './themes';
+
+const L = 3; // seconds of road ahead of the ship (the audio lookahead)
+const CAM_TRAIL = 0.1; // seconds the camera trails behind its place on the road
+const LOOK_AHEAD = 0.78; // seconds ahead of the ship the camera looks at
+
+export class World {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(62, 1, 0.05, 2000);
+  readonly sp: Space;
+  theme: Theme = THEMES[0];
+
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private env: THREE.WebGLRenderTarget | null = null;
+  private W = 1;
+  private H = 1;
+  private quality: 'high' | 'low' = 'high';
+
+  private sky: Sky;
+  private road: Road;
+  private scenery: Scenery;
+  private notes: Notes;
+  private fx: Fx;
+  private hud: Hud3D;
+  private portal: Portal;
+  private parts: Part[];
+
+  private ship = new THREE.Group();
+  private hull = '';
+  private bodyMat = new THREE.MeshStandardMaterial({ flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.35 });
+  private canopyMat = new THREE.MeshStandardMaterial({
+    color: 0x14202e, emissive: col('#5ee7ff', 0.12), metalness: 0.9, roughness: 0.08, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.6,
+  });
+  private shipGlowMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  /** Fixed color of the ship's lights; null = the color of the last gem. */
+  private glowColor: THREE.Color | null = null;
+  /** Combo meter on the wings: bars and how many are lit (0..10). */
+  private meterMats: THREE.MeshStandardMaterial[] = [];
+  private meterLit = 0;
+  private tint = new THREE.Color();
+  /** Title menu: the camera comes round to show the ship. 0 = chase view, 1 = showroom. */
+  showroom = false;
+  private show = 0;
+  private sun = new THREE.DirectionalLight();
+  private hemi = new THREE.HemisphereLight();
+  private engine: THREE.Sprite;
+  private lastPy = 0;
+  private local = new THREE.Quaternion();
+  private euler = new THREE.Euler();
+
+  private s0 = fresh();
+  private s1 = fresh();
+  private v1 = new THREE.Vector3();
+  private v2 = new THREE.Vector3();
+  private v3 = new THREE.Vector3();
+  private v4 = new THREE.Vector3();
+  private camPos = new THREE.Vector3();
+  private camLook = new THREE.Vector3();
+  private camFresh = true;
+  private bg = new THREE.Color();
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private state: GameState
+  ) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene.background = this.bg;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
+
+    this.composer = new EffectComposer(r);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.3, 0.4, 0.92);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+
+    const sp = (this.sp = new Space(state));
+    this.sky = new Sky(sp, this.scene, this.camera);
+    this.road = new Road(sp, this.scene);
+    this.scenery = new Scenery(sp, this.scene, this.camera);
+    this.notes = new Notes(sp, this.scene);
+    this.fx = new Fx(sp, this.scene);
+    this.hud = new Hud3D(sp, this.scene);
+    this.portal = new Portal(sp, this.scene);
+    this.parts = [this.road, this.scenery, this.notes, this.fx, this.hud, this.portal, this.sky];
+
+    // Ship: faceted metal lit by the sun; its exhausts and wing lights take the color of the last gem.
+    this.engine = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: radialTexture(), color: col('#ffffff', 1), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
+    );
+    this.setShip('dart', 'steel', 'auto');
+    this.scene.add(this.ship);
+
+    this.setTheme(THEMES[0]);
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+  }
+
+  // ---- settings ------------------------------------------------------------------
+
+  setTheme(theme: Theme) {
+    this.theme = theme;
+    this.sp.theme = theme;
+    this.bg.set(theme.bg);
+    this.renderer.setClearColor(this.bg);
+    const old = this.env;
+    this.env = makeEnvironment(this.renderer, theme);
+    this.scene.environment = this.env.texture;
+    old?.dispose();
+    // The key light comes from the body in the sky, lifted so it also reaches the sides that face the camera.
+    this.sp.sunDir.set(theme.body.side * 0.6, theme.body.height + 320, -520).normalize();
+    this.sun.position.copy(this.sp.sunDir).multiplyScalar(100);
+    this.sun.color.set(theme.light.sun);
+    this.sun.intensity = theme.light.intensity;
+    this.hemi.color.set(theme.light.sky);
+    this.hemi.groundColor.set(theme.light.ground);
+    this.hemi.intensity = theme.light.fill;
+    for (const p of this.parts) p.setTheme(theme);
+  }
+
+  /** Builds the ship the player chose: hull shape, paint and the color of its lights. */
+  setShip(hull: string, paint: string, glow: string) {
+    if (hull !== this.hull) {
+      this.hull = hull;
+      for (const c of [...this.ship.children]) {
+        this.ship.remove(c);
+        if (c instanceof THREE.Mesh) c.geometry.dispose();
+      }
+      for (const m of this.meterMats) m.dispose();
+      const sg = shipGeometry(hull);
+      this.meterMats = sg.meter.map(() => new THREE.MeshStandardMaterial({ color: 0x1a1d28, metalness: 0.3, roughness: 0.5 }));
+      this.engine.position.set(...sg.exhaust);
+      this.ship.add(
+        new THREE.Mesh(sg.body, this.bodyMat),
+        new THREE.Mesh(sg.canopy, this.canopyMat),
+        new THREE.Mesh(sg.glow, this.shipGlowMat),
+        ...sg.meter.map((g, i) => new THREE.Mesh(g, this.meterMats[i])),
+        this.engine
+      );
+    }
+    const p = PAINTS[paint] || PAINTS.steel;
+    this.bodyMat.color.set(p.color);
+    this.bodyMat.metalness = p.metal;
+    this.bodyMat.roughness = p.rough;
+    const g = (GLOWS[glow] || GLOWS.auto).color;
+    this.glowColor = g ? new THREE.Color(g) : null;
+  }
+
+  /** Score, combo and the rest for the plates beside the ship; `meter` is how many wing bars are lit (0..10). */
+  setHud(d: HudData, meter: number) {
+    this.hud.set(d);
+    this.meterLit = meter;
+  }
+
+  /** A portal on the road at heard time `t`, with the song that starts there and the world behind it. */
+  openPortal(t: number, song: SongSign | null, next: Theme) {
+    this.portal.open(t, song, next);
+  }
+
+  setQuality(q: 'high' | 'low') {
+    this.quality = q;
+    this.resize();
+  }
+
+  resize() {
+    const r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    this.W = r.width;
+    this.H = r.height;
+    // A pixel budget keeps huge windows and 4K screens smooth: past it the picture is rendered a bit softer.
+    const budget = this.quality === 'high' ? 2.8e6 : 1.4e6;
+    const pr = Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? 1.5 : 1, Math.sqrt(budget / (r.width * r.height)));
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(r.width, r.height, false);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(r.width, r.height);
+    this.camera.aspect = r.width / r.height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---- helpers ---------------------------------------------------------------------
+
+  /** Relative position of a point on the road at time t, `lat` lanes to the right, `up` above it. */
+  private at(t: number, lat: number, up: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.sp.place(this.sp.atT(t, this.s1), lat, up, out);
+  }
+
+  /** Moves `pos` to `target`, a point on the road at time t: at once along the road, eased by `k` across it. */
+  private follow(pos: THREE.Vector3, target: THREE.Vector3, t: number, k: number) {
+    const along = this.at(t + 0.05, 0, 0, this.v3).sub(this.at(t, 0, 0, this.v4)).normalize();
+    const gap = this.v4.copy(target).sub(pos);
+    const ahead = gap.dot(along);
+    pos.addScaledVector(along, ahead).addScaledVector(gap.addScaledVector(along, -ahead), k);
+  }
+
+  private project(p: THREE.Vector3): { x: number; y: number } {
+    const v = this.v2.copy(p).project(this.camera);
+    return { x: (v.x * 0.5 + 0.5) * this.W, y: (-v.y * 0.5 + 0.5) * this.H };
+  }
+
+  /** The ship on screen: its position, the middle lane's x and pixels per lane. For the mouse and HUD popups. */
+  shipScreen(): { x: number; y: number; lane0: number; ppl: number } {
+    const st = this.state;
+    const p = this.project(this.at(st.now, st.px, SHIP_Y + st.py * AIR_Y, this.v1));
+    const a = this.project(this.at(st.now, 0, 0, this.v1));
+    const b = this.project(this.at(st.now, 1, 0, this.v1));
+    return { x: p.x, y: p.y, lane0: a.x, ppl: Math.max(1, b.x - a.x) };
+  }
+
+  // ---- events from the game ------------------------------------------------------------
+
+  onBeat(n: Note) {
+    this.scenery.onBeat(n);
+    if (n.band === 0 && this.sp.lights) {
+      this.sky.flash = Math.max(this.sky.flash, 0.6);
+      this.sky.flashColor.set(this.theme.lanes[n.c]);
+    }
+  }
+
+  onHit(n: Note) {
+    const p = this.at(this.state.now, n.lane - 1, ORB_Y + (n.air ? AIR_Y : 0), this.v1);
+    const c = new THREE.Color(this.theme.lanes[n.c]);
+    this.fx.shatter(p, c, 18, 1);
+    this.fx.spark(p, c, 14, 3);
+  }
+
+  onCrash(n: Note) {
+    const p = this.at(this.state.now, n.lane - 1, 0.4, this.v1);
+    const c = new THREE.Color(this.theme.gate);
+    this.fx.shatter(p, c, 30, 1.3);
+    this.fx.spark(p, c, 20, 4);
+  }
+
+  onHop(n: Note) {
+    this.fx.spark(this.at(this.state.now, n.lane - 1, 0.5, this.v1), new THREE.Color('#ffffff'), 16, 3);
+  }
+
+  /** A run starts (or the title screen opens): snap the camera, drop old notes and effects. */
+  reset() {
+    this.camFresh = true;
+    this.notes.clear();
+    this.fx.clear();
+    this.portal.close();
+  }
+
+  // ---- frame -------------------------------------------------------------------------------
+
+  render(now: number, dt: number, idle = false) {
+    if (!this.W) return;
+    const { sp } = this;
+    const st = this.state;
+    const speed = sp.speed;
+    sp.time += dt;
+    sp.lights = st.opts.lights === 'off' ? 0 : st.opts.lights === 'calm' ? 0.55 : 1;
+
+    // Floating origin: the road under the ship.
+    const s0 = sp.atT(now, this.s0);
+    sp.O.set(s0.x, s0.h, -s0.d);
+    sp.dNow = s0.d;
+    sp.far = speed * (L + TAIL) * 0.98;
+
+    // The camera rides the road behind the ship and looks ahead, so hills and bends feel physical.
+    // It floats a little across the road and up and down, but along the road it keeps its place exactly:
+    // easing that too made the ship and the pads under it jump whenever a frame came late.
+    // Smoothed in absolute coordinates (JS numbers are float64), then made relative.
+    const py = st.py;
+    const tCam = now - CAM_BACK / speed - CAM_TRAIL;
+    const tLook = now + LOOK_AHEAD;
+    this.at(tCam, st.px * 0.35, 1.8 + py * AIR_Y * 0.75, this.v1).add(sp.O);
+    this.at(tLook, st.px * 0.2, 0.45 + py * AIR_Y * 0.7, this.v2).add(sp.O);
+    if (this.camFresh) {
+      this.camPos.copy(this.v1);
+      this.camLook.copy(this.v2);
+      this.camFresh = false;
+    } else {
+      this.follow(this.camPos, this.v1, tCam, damp(10, dt));
+      this.follow(this.camLook, this.v2, tLook, damp(8, dt));
+    }
+    this.camera.position.copy(this.camPos).sub(sp.O);
+    this.v2.copy(this.camLook).sub(sp.O);
+    // Title menu: come round to the ship's right side, close enough to see its paint, and drift a little.
+    this.show = lerp(this.show, this.showroom ? 1 : 0, damp(2.6, dt));
+    if (this.show > 0.002) {
+      const k = this.show * this.show * (3 - 2 * this.show);
+      const a = 0.62 + Math.sin(sp.time * 0.22) * 0.2;
+      sp.orient(s0, this.local);
+      this.v3.set(Math.sin(a) * 2.15, 0.66, Math.cos(a) * 2.15).applyQuaternion(this.local);
+      this.v3.y += SHIP_Y;
+      this.camera.position.lerp(this.v3, k);
+      // Looking past the ship puts it on the right half of the screen; the menu has the left.
+      this.v4.set(-1.15, 0.12, -0.15).applyQuaternion(this.local);
+      this.v2.lerp(this.v4, k);
+    }
+    if (st.shake > 0 && st.opts.shake) {
+      const k = st.shake * 0.35;
+      this.camera.position.x += (Math.random() - 0.5) * k;
+      this.camera.position.y += (Math.random() - 0.5) * k;
+    }
+    this.camera.lookAt(this.v2);
+    const fov = 62 + st.drop * 9;
+    if (Math.abs(this.camera.fov - fov) > 0.01) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    for (const p of this.parts) p.update(dt, idle);
+    this.updateShip(now, dt);
+
+    this.bloom.strength = 0.26 + st.drop * 0.16 + st.pulse * 0.05;
+    if (this.quality === 'high') this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  private updateShip(now: number, dt: number) {
+    const { sp } = this;
+    const st = this.state;
+    const bob = Math.sin(now * 3) * 0.03 + st.lvl.low * 0.04;
+    const s = sp.atT(now, this.s1);
+    sp.place(s, st.px, SHIP_Y + bob + st.py * AIR_Y, this.ship.position);
+    // Follow the road's slope and bend, bank with lane changes, lean into bends, nose up while climbing.
+    const turn = (sp.atT(now + 0.25, this.s0).hd - s.hd) * 6;
+    const roll = clamp(-st.vx * 0.22 - turn, -0.65, 0.65);
+    const climb = dt > 0 ? (st.py - this.lastPy) / dt : 0;
+    this.lastPy = st.py;
+    sp.orient(s, this.ship.quaternion);
+    this.ship.quaternion.multiply(this.local.setFromEuler(this.euler.set(clamp(climb * 0.12, -0.35, 0.35), 0, roll)));
+    this.tint.set(this.theme.lanes[st.glowC]);
+    if (this.glowColor) this.tint.copy(this.glowColor);
+    this.shipGlowMat.color.copy(this.tint).multiplyScalar(1.1 + st.pulse * 0.9);
+    // Combo meter: the lit bars shine in the same color, the rest stay dark.
+    for (let i = 0; i < this.meterMats.length; i++) {
+      const on = i < this.meterLit;
+      const m = this.meterMats[i];
+      m.emissive.copy(this.tint).multiplyScalar(on ? 0.85 + st.pulse * 0.5 : 0);
+      m.color.set(on ? 0x30343f : 0x1a1d28);
+    }
+    (this.engine.material as THREE.SpriteMaterial).color.copy(this.shipGlowMat.color).multiplyScalar(0.35);
+    this.engine.scale.setScalar(0.16 + st.lvl.rms * 0.34 + Math.random() * 0.03);
+  }
+
+  dispose() {
+    this.renderer.dispose();
+  }
+}

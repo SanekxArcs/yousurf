@@ -1,4 +1,7 @@
 node_modules/
+.output/
+.wxt/
+dev/bundle.js
 *.zip
 .DS_Store
 Thumbs.db

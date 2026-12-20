@@ -1,0 +1,1525 @@
+/*
+ * YouSurf UI on top of YouTube Music: launcher, overlay, title and pause menus, HUD,
+ * settings, input (keys, mouse, gamepad), song tracking and best scores.
+ * DOM is built with createElement: YouTube enforces Trusted Types, so no innerHTML.
+ */
+import { AudioEngine } from '../audio/engine';
+import { CAM_BACK, DEFAULTS, MODES, OLD_MODES, type Options, damp } from '../game/config';
+import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
+import { GameState, type Note } from '../game/state';
+import { GLOWS, HULLS, PAINTS } from '../render/assets';
+import { THEMES, themeById, themeForSong, type Theme } from '../render/themes';
+import { World } from '../render/world';
+import { CSS } from './styles';
+
+type Song = { key: string; title: string; artist: string; art: string };
+type Props = Record<string, string | number | boolean | EventListener>;
+type Legend = [string[], string][];
+
+declare global {
+  interface Window {
+    __yousurf?: boolean;
+    __ysEngine?: AudioEngine;
+  }
+}
+
+// chrome.* exists in the extension; the dev build injected into the page falls back to localStorage.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const ext = (globalThis as any).chrome;
+const hasStorage = !!ext?.storage?.local;
+
+async function load(): Promise<{ settings?: Partial<Options>; bests?: Record<string, number> }> {
+  try {
+    if (hasStorage) return await ext!.storage.local.get(['settings', 'bests']);
+    return JSON.parse(localStorage.getItem('yousurf-dev') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function save(data: Record<string, unknown>) {
+  try {
+    if (hasStorage) ext!.storage.local.set(data);
+    else localStorage.setItem('yousurf-dev', JSON.stringify({ ...JSON.parse(localStorage.getItem('yousurf-dev') || '{}'), ...data }));
+  } catch {
+    // The context dies when the extension is reloaded: nothing to save to.
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = String(v);
+    else if (k === 'text') n.textContent = String(v);
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, String(v));
+  }
+  n.append(...kids);
+  return n;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICONS = {
+  pause: 'M9 5v14M15 5v14',
+  settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M13 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+  full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  close: 'M6 6l12 12M18 6L6 18',
+  prev: 'M18 6l-9 6l9 6zM6 6v12',
+  next: 'M6 6l9 6l-9 6zM18 6v12',
+  restart: 'M4 5v5h5M4.6 10A8 8 0 1 1 4 13',
+};
+
+function icon(d: string) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+
+/** The three-lane mark. */
+const mark = () => el('span', { class: 'mark', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
+
+/** A row of keycaps with what they do: [[['←', '→'], 'Move'], ...]. */
+function legend(items: Legend) {
+  return el('div', { class: 'legend' }, ...items.map(([keys, what]) => el('div', {}, ...keys.map((k) => el('kbd', { text: k })), el('span', { text: what }))));
+}
+
+type Row = {
+  key: keyof Options;
+  label: string;
+  help?: string | (() => string | undefined);
+  type: 'toggle' | 'seg' | 'range';
+  options?: [string, string][];
+  min?: number;
+  max?: number;
+  step?: number;
+};
+
+export function mountYouSurf(opts: { rootId?: string } = {}) {
+  if (window.__yousurf) return;
+  window.__yousurf = true;
+
+  // Reused across re-injections during development (a <video> can be captured only once).
+  const engine = window.__ysEngine || new AudioEngine();
+  window.__ysEngine = engine;
+  const L = engine.lookahead;
+
+  const settings: Options = { ...DEFAULTS };
+  let bests: Record<string, number> = {};
+  let isOpen = false;
+  let song: Song | null = null;
+
+  const state = new GameState();
+  let world: World | null = null;
+
+  // ---- DOM ------------------------------------------------------------------
+
+  const WORLD_IDS = ['auto', ...THEMES.map((t) => t.id)];
+
+  const TABS: { id: string; label: string; rows: Row[] }[] = [
+    {
+      id: 'game',
+      label: 'Game',
+      rows: [
+        { key: 'mode', label: 'Difficulty', type: 'seg', options: Object.entries(MODES).map(([k, m]): [string, string] => [k, m.label]), help: () => MODES[settings.mode]?.hint },
+        { key: 'air', label: 'Upper level', help: 'Floating gems: jump or fly to catch them. Off: no jumping, the ship stays on the road', type: 'toggle' },
+        { key: 'gates', label: 'Barriers', help: 'Auto: only in Hard', type: 'seg', options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']] },
+        { key: 'density', label: 'Notes', type: 'seg', options: [['few', 'Fewer'], ['normal', 'Normal'], ['many', 'More']] },
+        { key: 'speed', label: 'Speed', type: 'seg', options: [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']] },
+        { key: 'layouts', label: 'Shuffle lanes', help: 'New lane layout every 16 notes', type: 'toggle' },
+      ],
+    },
+    {
+      id: 'world',
+      label: 'World',
+      rows: [
+        {
+          key: 'world',
+          label: 'World',
+          help: () => (settings.world === 'auto' ? 'A different world for every song' : themeById(settings.world).blurb),
+          type: 'seg',
+          options: [['auto', 'Auto'], ...THEMES.map((t): [string, string] => [t.id, t.id === 'city' ? 'City' : t.name])],
+        },
+        { key: 'hills', label: 'Hills', type: 'seg', options: [['off', 'Flat'], ['soft', 'Soft'], ['normal', 'Normal'], ['steep', 'Steep']] },
+        { key: 'turns', label: 'Bends', help: 'How much the road swings left and right', type: 'seg', options: [['off', 'Straight'], ['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']] },
+        { key: 'rings', label: 'Arches over the road', type: 'toggle' },
+        { key: 'lights', label: 'Light show', help: 'Light beams, arches and flashes on the beat', type: 'seg', options: [['off', 'Off'], ['calm', 'Calm'], ['full', 'Full']] },
+        { key: 'eq', label: 'Equalizer on the horizon', type: 'toggle' },
+      ],
+    },
+    {
+      id: 'visuals',
+      label: 'Visuals',
+      rows: [
+        { key: 'colors', label: 'Gem colors', help: 'Per lane (keys 1 2 3) or by sound: bass, mids, highs', type: 'seg', options: [['lane', 'By lane'], ['band', 'By sound']] },
+        { key: 'fx', label: 'Dive effects', help: 'Wider view on drops', type: 'toggle' },
+        { key: 'shake', label: 'Screen shake', type: 'toggle' },
+        { key: 'hints', label: 'Hints', help: 'Level arrows and the controls line', type: 'toggle' },
+        { key: 'quality', label: 'Graphics', help: 'Low: softer picture without the glow pass, for slower computers', type: 'seg', options: [['high', 'High'], ['low', 'Low']] },
+      ],
+    },
+    {
+      id: 'controls',
+      label: 'Controls',
+      rows: [
+        { key: 'mouse', label: 'Mouse control', help: 'Left or right of the ship: lane. Above it: fly', type: 'toggle' },
+        { key: 'rumble', label: 'Gamepad rumble', help: 'Light buzz on catches, strong on crashes', type: 'toggle' },
+        { key: 'offset', label: 'Audio sync', help: 'Raise it if gems arrive after the beat', type: 'range', min: -300, max: 300, step: 5 },
+      ],
+    },
+  ];
+  let tab = 'game';
+
+  const launch = el('button', { class: 'launch', title: 'YouSurf (Alt+Shift+G)', onclick: () => openGame() }, mark(), 'YouSurf');
+  const canvas = el('canvas');
+
+  const iconBtn = (name: keyof typeof ICONS, label: string, fn: () => void) => el('button', { class: 'icon', title: label, 'aria-label': label, onclick: fn }, icon(ICONS[name]));
+  const pauseBtn = iconBtn('pause', 'Pause (P)', () => setPaused(!paused));
+  const gearBtn = iconBtn('settings', 'Settings (O)', () => togglePanel());
+  const fullBtn = iconBtn('full', 'Full screen (F)', () => toggleFull());
+  const closeBtn = iconBtn('close', 'Close (Esc)', () => closeGame());
+  pauseBtn.hidden = true;
+
+  // Settings sheet.
+  const tabsEl = el('div', { class: 'tabs', role: 'tablist' });
+  const panelBody = el('div', { class: 'pbody' });
+  const panel = el(
+    'div',
+    { class: 'panel', hidden: '' },
+    el(
+      'header',
+      {},
+      el('h2', { text: 'Settings' }),
+      el('button', {
+        text: 'Reset all',
+        onclick: () => {
+          Object.assign(settings, DEFAULTS);
+          applySettings();
+          save({ settings });
+          toast('Settings are back to defaults', 1800);
+        },
+      }),
+      el('button', { text: 'Done', onclick: () => togglePanel(false) })
+    ),
+    tabsEl,
+    panelBody
+  );
+
+  const gateMsg = el('p');
+  const gateBtn = el('button', { class: 'go', text: 'Start', onclick: () => begin() });
+  const gate = el('div', { class: 'gate', hidden: '' }, gateMsg, gateBtn);
+  const toastEl = el('div', { class: 'toast', hidden: '', role: 'status' });
+
+  // Title menu: a console of rows. Up and down choose a row, left and right change it.
+  /** Buttons for the values of one setting. */
+  const pick = <K extends keyof Options>(key: K, ids: string[], make: (id: string) => HTMLButtonElement) =>
+    ids.map((id) => {
+      const b = make(id);
+      b.dataset.v = id;
+      b.addEventListener('click', () => setSetting(key, id as Options[K]));
+      return b;
+    });
+  const dot = (name: string, color: string | null) => {
+    const b = el('button', { class: color ? 'dot' : 'dot auto', title: name, 'aria-label': name });
+    if (color) b.style.background = color;
+    return b;
+  };
+  const modeBtns = pick('mode', Object.keys(MODES), (id) => el('button', { 'data-mode': id, text: MODES[id].label }));
+  const swatches = pick('world', WORLD_IDS, (id) => {
+    const t = id === 'auto' ? null : themeById(id);
+    const b = el('button', { class: 'world', 'data-world': id, title: t ? t.name : 'Auto: a different world for every song', 'aria-label': t ? t.name : 'Auto' });
+    if (t) {
+      b.style.background = `linear-gradient(180deg, ${t.sky.top}, ${t.sky.mid} 55%, ${t.sky.hor})`;
+      for (const c of t.lanes) {
+        const bar = el('i');
+        bar.style.background = c;
+        b.append(bar);
+      }
+    } else {
+      const n = THEMES.length;
+      b.style.background = `linear-gradient(90deg, ${THEMES.map((x, i) => `${x.sky.hor} ${(i / n) * 100}% ${((i + 1) / n) * 100}%`).join(', ')})`;
+    }
+    return b;
+  });
+  const hullBtns = pick('hull', Object.keys(HULLS), (id) => el('button', { 'data-hull': id, text: HULLS[id].name }));
+  const paintBtns = pick('paint', Object.keys(PAINTS), (id) => dot(PAINTS[id].name, PAINTS[id].color));
+  const glowBtns = pick('glow', Object.keys(GLOWS), (id) => dot(GLOWS[id].name, GLOWS[id].color));
+  const titleTrack = el('div', { class: 'track' });
+  const goKey = el('kbd', { text: 'Enter' });
+  const goBtn = el('button', { class: 'go', onclick: () => begin() }, 'Start', goKey);
+  const actionBtns = [
+    el('button', { text: 'Settings', onclick: () => togglePanel(true) }),
+    el('button', { text: 'Full screen', onclick: () => toggleFull() }),
+    el('button', { text: 'Close', onclick: () => closeGame() }),
+  ];
+  let actionSel = 0;
+  const optRow = (label: string, ...kids: Node[]) => el('div', { class: 'opt' }, el('span', { class: 'optl', text: label }), ...kids);
+  const cycle = <K extends keyof Options>(key: K, ids: string[], d: number) => {
+    const i = ids.indexOf(String(settings[key]));
+    setSetting(key, ids[(i + d + ids.length) % ids.length] as Options[K]);
+  };
+  /** A row of the title menu: what left / right and Enter do there (Enter starts the run by default), and its one-line hint. */
+  type TitleRow = { el: HTMLElement; move?: (d: number) => void; enter?: () => void; hint: () => string };
+  const TITLE_ROWS: TitleRow[] = [
+    { el: el('div', { class: 'opt start' }, goBtn), hint: () => (song ? 'The road is built from the song as it plays.' : 'Start any song on YouTube Music first.') },
+    { el: optRow('Difficulty', el('div', { class: 'seg' }, ...modeBtns)), move: (d) => cycle('mode', Object.keys(MODES), d), hint: () => MODES[settings.mode]?.hint || '' },
+    {
+      el: optRow('World', el('div', { class: 'worlds' }, ...swatches)),
+      move: (d) => cycle('world', WORLD_IDS, d),
+      hint: () => {
+        const t = currentTheme();
+        if (settings.world !== 'auto') return `${t.name}: ${t.blurb}`;
+        return song ? `Auto picks ${t.name} for this song, and a new world after every portal` : 'Auto picks a world for every song';
+      },
+    },
+    { el: optRow('Ship', el('div', { class: 'seg' }, ...hullBtns)), move: (d) => cycle('hull', Object.keys(HULLS), d), hint: () => `${HULLS[settings.hull]?.name}: ${HULLS[settings.hull]?.blurb}` },
+    { el: optRow('Paint', el('div', { class: 'dots' }, ...paintBtns)), move: (d) => cycle('paint', Object.keys(PAINTS), d), hint: () => `${PAINTS[settings.paint]?.name} paint` },
+    {
+      el: optRow('Lights', el('div', { class: 'dots' }, ...glowBtns)),
+      move: (d) => cycle('glow', Object.keys(GLOWS), d),
+      hint: () => (settings.glow === 'auto' ? 'Lights take the color of the last gem you caught' : `${GLOWS[settings.glow]?.name} lights`),
+    },
+    {
+      el: el('div', { class: 'opt actions' }, ...actionBtns),
+      move: (d) => {
+        actionSel = (actionSel + d + actionBtns.length) % actionBtns.length;
+        selectTitle(titleSel);
+      },
+      enter: () => actionBtns[actionSel].click(),
+      hint: () => '',
+    },
+  ];
+  let titleSel = 0;
+  const titleHint = el('div', { class: 'hint' });
+  function selectTitle(i: number) {
+    titleSel = (i + TITLE_ROWS.length) % TITLE_ROWS.length;
+    TITLE_ROWS.forEach((r, j) => r.el.classList.toggle('sel', j === titleSel));
+    actionBtns.forEach((b, j) => b.classList.toggle('sel', titleSel === TITLE_ROWS.length - 1 && j === actionSel));
+    titleHint.textContent = TITLE_ROWS[titleSel].hint();
+  }
+  TITLE_ROWS.forEach((r, i) => r.el.addEventListener('pointerenter', () => selectTitle(i)));
+  actionBtns.forEach((b, j) =>
+    b.addEventListener('pointerenter', () => {
+      actionSel = j;
+      selectTitle(TITLE_ROWS.length - 1);
+    })
+  );
+  const titleEnter = () => (TITLE_ROWS[titleSel].enter || begin)();
+  const titleLegend = el('div');
+  const title = el(
+    'div',
+    { class: 'menu', hidden: '' },
+    el(
+      'div',
+      { class: 'console' },
+      el('div', {}, el('div', { class: 'brand' }, mark(), 'YouSurf'), el('div', { class: 'lede', text: 'Surf the song you are listening to.' })),
+      titleTrack,
+      el('div', { class: 'opts' }, ...TITLE_ROWS.map((r) => r.el)),
+      titleHint,
+      titleLegend
+    )
+  );
+
+  // Pause menu.
+  const PAUSE: [string, string, () => void][] = [
+    ['Resume', 'P', () => setPaused(false)],
+    ['Settings', 'O', () => togglePanel(true)],
+    ['Full screen', 'F', () => toggleFull()],
+    ['Back to menu', '', () => toTitle()],
+    ['Close YouSurf', '', () => closeGame()],
+  ];
+  let pauseSel = 0;
+  const pauseBtns = PAUSE.map(([label, key, fn]) => el('button', { class: 'rowbtn', onclick: fn }, el('b', { text: label }), ...(key ? [el('kbd', { text: key })] : [])));
+  // The song buttons share one row: left and right pick between them.
+  const SONG_ROW = 1;
+  const SONG: [string, keyof typeof ICONS, () => void][] = [
+    ['Previous', 'prev', () => skipSong(-1)],
+    ['Restart', 'restart', () => restartSong()],
+    ['Next', 'next', () => skipSong(1)],
+  ];
+  let songSel = 1;
+  const songBtns = SONG.map(([label, ic, fn], j) => {
+    const b = el('button', { title: `${label} song`, onclick: fn }, icon(ICONS[ic]), label);
+    b.addEventListener('pointerenter', () => {
+      songSel = j;
+      selectPause(SONG_ROW);
+    });
+    return b;
+  });
+  const pauseRows: HTMLElement[] = [...pauseBtns];
+  pauseRows.splice(SONG_ROW, 0, el('div', { class: 'transport' }, ...songBtns));
+  pauseRows.forEach((r, i) => i !== SONG_ROW && r.addEventListener('pointerenter', () => selectPause(i)));
+  const pauseEnter = () => (pauseSel === SONG_ROW ? songBtns[songSel] : pauseRows[pauseSel]).click();
+  const pauseMove = (d: number) => {
+    if (pauseSel !== SONG_ROW) return;
+    songSel = Math.max(0, Math.min(songBtns.length - 1, songSel + d));
+    selectPause(pauseSel);
+  };
+  const pauseTrack = el('div', { class: 'track' });
+  const pauseLegend = el('div');
+  const pauseMenu = el(
+    'div',
+    { class: 'menu', hidden: '' },
+    el('div', { class: 'console' }, el('div', { class: 'heading', text: 'Paused' }), pauseTrack, el('div', { class: 'rows' }, ...pauseRows), pauseLegend)
+  );
+
+  const result = el('div', { class: 'result', hidden: '' });
+
+  // HUD. Score, multiplier and combo are in the world (render/hud.ts); here are only the messages.
+  const hudCountN = el('b');
+  const hudCount = el('div', { class: 'count', hidden: '' }, hudCountN, el('span', { text: 'Get ready, the road is filling up' }));
+  const hudMsg = el('div', { class: 'msg', hidden: '' });
+  const hudLegend = el('div', { class: 'hudlegend' });
+  const hudSync = el('div', { class: 'sync', hidden: '' });
+  const hudLvl = el('div', { class: 'lvl', hidden: '' });
+  const pops = el('div');
+  const hud = el(
+    'div',
+    { class: 'hud', hidden: '' },
+    hudCount,
+    hudMsg,
+    hudLegend,
+    hudSync,
+    hudLvl,
+    pops
+  );
+
+  const bar = el('div', { class: 'bar' }, pauseBtn, gearBtn, fullBtn, closeBtn);
+  const flashEl = el('div', { class: 'flash', hidden: '' });
+  const overlay = el(
+    'div',
+    { class: 'overlay', hidden: '' },
+    canvas,
+    hud,
+    title,
+    pauseMenu,
+    gate,
+    result,
+    panel,
+    bar,
+    flashEl,
+    toastEl
+  );
+  const wrap = el('div', { class: 'root' }, launch, overlay);
+
+  const host = el('div', { id: opts.rootId || 'yousurf-root' });
+  const root = host.attachShadow({ mode: 'open' });
+  root.append(el('style', { text: CSS }), wrap);
+  document.documentElement.append(host);
+
+  // A mouse click must not leave focus on a button, or Space would "click" it again mid-game.
+  overlay.addEventListener('click', (e) => {
+    const a = root.activeElement as HTMLElement | null;
+    if (e.detail > 0 && a && a.tagName === 'BUTTON') a.blur();
+  });
+
+  let toastTimer = 0;
+  function toast(text: string, ms = 4000) {
+    toastEl.textContent = text;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (toastEl.hidden = true), ms);
+  }
+
+  function showGate(text: string, button: string) {
+    gateMsg.textContent = text;
+    gateBtn.textContent = button;
+    gate.hidden = false;
+  }
+
+  /** Shows a menu and replays its entrance. */
+  function showMenu(menu: HTMLElement) {
+    menu.hidden = false;
+    menu.classList.remove('in');
+    void menu.offsetWidth;
+    menu.classList.add('in');
+  }
+
+  function fitToPlayerBar() {
+    const bar = document.querySelector('ytmusic-player-bar');
+    const h = bar ? bar.getBoundingClientRect().height : 0;
+    overlay.style.setProperty('--bar', `${Math.round(h) || 72}px`);
+  }
+
+  // The interface is laid out for about 1400 x 800 and grows with bigger windows, up to 2x.
+  let ui = 1;
+  new ResizeObserver(() => {
+    const r = overlay.getBoundingClientRect();
+    if (!r.width) return;
+    ui = Math.round(Math.max(1, Math.min(2, r.width / 1400, r.height / 800)) * 100) / 100;
+    overlay.style.setProperty('--ui', String(ui));
+  }).observe(overlay);
+
+  function toggleFull() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else overlay.requestFullscreen().catch(() => toast('Full screen is not available on this page', 2500));
+  }
+
+  // ---- song display ---------------------------------------------------------------
+
+  function fillTrack(box: HTMLElement, s: Song | null) {
+    if (!s) {
+      box.replaceChildren(
+        el('div', { class: 'noart' }),
+        el('div', {}, el('div', { class: 't', text: 'Nothing is playing' }), el('div', { class: 'a', text: 'Start any song on YouTube Music first.' }))
+      );
+      return;
+    }
+    const best = bests[s.key] || 0;
+    box.replaceChildren(
+      s.art ? el('img', { src: s.art, alt: '' }) : el('div', { class: 'noart' }),
+      el(
+        'div',
+        {},
+        el('div', { class: 't', text: s.title }),
+        el('div', { class: 'a', text: s.artist }),
+        ...(best ? [el('div', { class: 'b', text: `Your best: ${best.toLocaleString()}` })] : [])
+      )
+    );
+  }
+
+  function renderSong() {
+    if (!title.hidden) fillTrack(titleTrack, song);
+    if (!pauseMenu.hidden) fillTrack(pauseTrack, song);
+    if (!title.hidden) selectTitle(titleSel);
+  }
+
+  // ---- worlds -----------------------------------------------------------------------
+
+  function currentTheme(): Theme {
+    return settings.world === 'auto' ? (song ? themeForSong(song.key) : THEMES[0]) : themeById(settings.world);
+  }
+
+  let appliedTheme = '';
+  function applyWorld() {
+    const t = currentTheme();
+    t.lanes.forEach((c, i) => wrap.style.setProperty(`--l${i}`, c));
+    if (world && appliedTheme !== t.id) {
+      appliedTheme = t.id;
+      world.setTheme(t);
+    }
+  }
+
+  // ---- settings -------------------------------------------------------------
+
+  let appliedQuality = '';
+  function applySettings() {
+    if (!MODES[settings.mode]) settings.mode = OLD_MODES[settings.mode] || DEFAULTS.mode;
+    if (!WORLD_IDS.includes(settings.world)) settings.world = 'auto';
+    if (!HULLS[settings.hull]) settings.hull = DEFAULTS.hull;
+    if (!PAINTS[settings.paint]) settings.paint = DEFAULTS.paint;
+    if (!GLOWS[settings.glow]) settings.glow = DEFAULTS.glow;
+    const base = MODES[settings.mode];
+    // Note density: a higher threshold and longer gaps mean fewer notes.
+    const dens = { few: { dk: 0.45, gap: 1.4 }, normal: { dk: 0, gap: 1 }, many: { dk: -0.35, gap: 0.75 } }[settings.density] || { dk: 0, gap: 1 };
+    Object.assign(engine.config, {
+      k: base.k + dens.dk,
+      minGap: base.minGap * dens.gap,
+      bandGap: base.bandGap * Math.max(1, dens.gap),
+    });
+    state.setOptions(settings);
+    if (world && appliedQuality !== settings.quality) {
+      appliedQuality = settings.quality;
+      world.setQuality(settings.quality);
+    }
+    world?.setShip(settings.hull, settings.paint, settings.glow);
+    applyWorld();
+    const mark = (btns: HTMLElement[], v: string) => btns.forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+    mark(modeBtns, settings.mode);
+    mark(swatches, settings.world);
+    mark(hullBtns, settings.hull);
+    mark(paintBtns, settings.paint);
+    mark(glowBtns, settings.glow);
+    selectTitle(titleSel);
+    if (!panel.hidden) renderPanel();
+  }
+
+  function setSetting<K extends keyof Options>(key: K, value: Options[K]) {
+    settings[key] = value;
+    applySettings();
+    save({ settings });
+  }
+
+  let syncShownUntil = 0;
+  function nudgeOffset(d: number) {
+    setSetting('offset', Math.round(Math.max(-0.3, Math.min(0.3, settings.offset + d)) * 1000) / 1000);
+    syncShownUntil = performance.now() + 1500;
+  }
+
+  load().then((r) => {
+    if (r.settings) Object.assign(settings, r.settings);
+    bests = r.bests || {};
+    applySettings();
+  });
+
+  const KEYS_HELP: Legend = [
+    [['←', '→'], 'Move between lanes (also A and D)'],
+    [['1', '2', '3'], 'Jump straight to a lane'],
+    [['Space'], 'Jump, hold to fly (also W and ↑)'],
+    [['S'], 'Land (also ↓)'],
+    [['P'], 'Pause'],
+    [['[', ']'], 'Audio sync'],
+    [['O'], 'Settings'],
+    [['F'], 'Full screen'],
+    [['Esc'], 'Close'],
+  ];
+  const PAD_HELP: Legend = [
+    [['Stick'], 'Move between lanes (also D-pad)'],
+    [['A'], 'Jump, hold to fly (also RT)'],
+    [['B'], 'Land'],
+    [['Y'], 'Pause'],
+    [['LB', 'RB'], 'Audio sync'],
+    [['Start'], 'Settings'],
+    [['Back'], 'Close'],
+  ];
+
+  function renderPanel() {
+    tabsEl.replaceChildren(
+      ...TABS.map((t) =>
+        el('button', {
+          class: t.id === tab ? 'on' : '',
+          role: 'tab',
+          'aria-selected': String(t.id === tab),
+          text: t.label,
+          onclick: () => {
+            tab = t.id;
+            panelBody.scrollTop = 0;
+            renderPanel();
+          },
+        })
+      )
+    );
+    const scrollTop = panelBody.scrollTop;
+    const rows: Node[] = [];
+    for (const item of TABS.find((t) => t.id === tab)!.rows) {
+      const help = typeof item.help === 'function' ? item.help() : item.help;
+      const lbl = el('div', { class: 'lbl' }, item.label, ...(help ? [el('small', { text: help })] : []));
+      const v = settings[item.key];
+      if (item.type === 'toggle') {
+        const sw = el('button', { class: `switch${v ? ' on' : ''}`, role: 'switch', 'aria-checked': String(!!v), 'aria-label': item.label });
+        sw.addEventListener('click', () => setSetting(item.key, !settings[item.key] as never));
+        rows.push(el('div', { class: 'row' }, lbl, sw));
+      } else if (item.type === 'seg') {
+        const seg = el(
+          'div',
+          { class: 'seg' },
+          ...item.options!.map(([val, text]) => {
+            const b = el('button', { class: v === val ? 'on' : '', 'aria-pressed': String(v === val), text });
+            b.addEventListener('click', () => setSetting(item.key, val as never));
+            return b;
+          })
+        );
+        rows.push(el('div', { class: 'row stack' }, lbl, seg));
+      } else {
+        const ms = Math.round((v as number) * 1000);
+        const out = el('output', { text: `${ms > 0 ? '+' : ''}${ms} ms` });
+        const input = el('input', { type: 'range', min: item.min!, max: item.max!, step: item.step!, value: ms, 'aria-label': item.label });
+        input.addEventListener('input', () => {
+          const n = Number(input.value);
+          out.textContent = `${n > 0 ? '+' : ''}${n} ms`;
+          settings.offset = n / 1000;
+          state.offset = settings.offset;
+        });
+        input.addEventListener('change', () => save({ settings }));
+        rows.push(el('div', { class: 'row stack' }, lbl, el('div', { class: 'range' }, input, out)));
+      }
+    }
+    if (tab === 'controls') {
+      const name = padName();
+      rows.push(
+        el('div', { class: 'row stack help' }, el('div', { class: 'lbl', text: 'Keyboard' }), legend(flying(KEYS_HELP))),
+        el(
+          'div',
+          { class: 'row stack help' },
+          el('div', { class: 'lbl' }, 'Gamepad', el('small', { text: name ? `Connected: ${name}` : 'Press any button on your gamepad to connect it.' })),
+          legend(flying(PAD_HELP))
+        )
+      );
+    }
+    panelBody.replaceChildren(...rows);
+    panelBody.scrollTop = scrollTop;
+  }
+
+  function togglePanel(show: boolean = !!panel.hidden) {
+    panel.hidden = !show;
+    gearBtn.classList.toggle('on', show);
+    if (show) renderPanel();
+  }
+
+  // ---- HUD ------------------------------------------------------------------------
+
+  const shown: Record<string, string> = {};
+  /** Sets text only when it changed (the HUD updates every frame). */
+  function setText(node: HTMLElement, key: string, text: string) {
+    if (shown[key] !== text) {
+      shown[key] = text;
+      node.textContent = text;
+    }
+  }
+  /** Runs `fn` only when the value for `key` changed. */
+  function onChange(key: string, value: string, fn: () => void) {
+    if (shown[key] !== value) {
+      shown[key] = value;
+      fn();
+    }
+  }
+
+  const KEY_LEGEND: Legend = [
+    [['←', '→'], 'Move'],
+    [['1', '2', '3'], 'Lane'],
+    [['Space'], 'Jump, hold to fly'],
+    [['P'], 'Pause'],
+  ];
+  const PAD_LEGEND: Legend = [
+    [['Stick'], 'Move'],
+    [['A'], 'Jump, hold to fly'],
+    [['B'], 'Land'],
+    [['Y'], 'Pause'],
+  ];
+  /** Without the upper level there is no jumping, so its keys are not listed. */
+  const flying = (items: Legend): Legend => (settings.air ? items : items.filter(([, text]) => !/^(Jump, hold|Land)/.test(text)));
+
+  /** Key hints everywhere follow the device used last, so an idle gamepad doesn't hide the keyboard hints. */
+  let lastDevice: 'keys' | 'pad' = 'keys';
+  function updateLegends() {
+    const usesPad = lastDevice === 'pad' && !!activePad();
+    onChange('device', `${usesPad ? 'pad' : 'keys'}${settings.air ? '' : ' road'}`, () => {
+      hudLegend.replaceChildren(legend(flying(usesPad ? PAD_LEGEND : KEY_LEGEND)));
+      goKey.textContent = usesPad ? 'A' : 'Enter';
+      titleLegend.replaceChildren(
+        legend(
+          usesPad
+            ? [[['D-pad'], 'Choose and change'], [['A'], 'Start'], [['B'], 'Close']]
+            : [[['↑', '↓'], 'Choose'], [['←', '→'], 'Change'], [['Enter'], 'Start']]
+        )
+      );
+      pauseLegend.replaceChildren(
+        legend(
+          usesPad
+            ? [[['D-pad'], 'Choose'], [['A'], 'Select'], [['Y'], 'Resume']]
+            : [[['↑', '↓', '←', '→'], 'Choose'], [['Enter'], 'Select'], [['Esc'], 'Resume']]
+        )
+      );
+    });
+  }
+
+  let lastCount = -1;
+  let padHintUntil = 0;
+  let barUntil = 0;
+  overlay.addEventListener('pointermove', () => (barUntil = performance.now() + 2500));
+  function updateHud() {
+    updateLegends();
+    onChange('running', String(state.running), () => {
+      hud.hidden = !state.running;
+      pauseBtn.hidden = !state.running;
+    });
+    // The corner buttons belong to the run: the menus have their own, and in play they fade out until the mouse moves.
+    const barMode = !title.hidden || paused ? 'off' : !state.running || !panel.hidden || performance.now() < barUntil ? 'on' : 'idle';
+    onChange('bar', barMode, () => {
+      bar.hidden = barMode === 'off';
+      bar.classList.toggle('idle', barMode === 'idle');
+    });
+    if (!state.running) return;
+    const ctx = engine.ctx!;
+    if (world) {
+      const mult = state.mult();
+      // The meter on the wings fills as the combo climbs to the next multiplier.
+      world.setHud(
+        {
+          visible: true,
+          score: state.score,
+          best: heard ? bests[heard.key] || 0 : 0,
+          mult,
+          combo: state.combo,
+          acc: state.total ? Math.round((state.hits / state.total) * 100) : 100,
+        },
+        mult >= 8 ? 10 : state.combo % 10
+      );
+      const hot = world.theme.lanes[state.glowC] || world.theme.lanes[1];
+      onChange('hot', hot, () => wrap.style.setProperty('--hot', hot));
+    }
+
+    const since = ctx.currentTime - state.startAt;
+    const count = since < L ? Math.ceil(L - since) : 0;
+    if (count !== lastCount) {
+      lastCount = count;
+      hudCount.hidden = !count;
+      if (count) {
+        hudCountN.textContent = String(count);
+        hudCountN.classList.remove('tick');
+        void hudCountN.offsetWidth;
+        hudCountN.classList.add('tick');
+      }
+    }
+    let msg = '';
+    if (count) msg = '';
+    else if (engine.blocked) msg = "Can't read the audio of this tab. Another audio extension may be in the way.";
+    else if (!state.paused && performance.now() / 1000 - state.lastNoteAt > 5) msg = 'Play a song to start surfing';
+    onChange('msg', msg, () => {
+      hudMsg.hidden = !msg;
+      hudMsg.textContent = msg;
+    });
+
+    // Controls line: for the first 20 s, and again for a while after a gamepad connects.
+    const left = Math.max(20 - since, (padHintUntil - performance.now()) / 1000);
+    const op = settings.hints && left > 0 && !state.paused ? Math.min(1, left / 3) : 0;
+    onChange('legendOp', op.toFixed(2), () => (hudLegend.style.opacity = op.toFixed(2)));
+
+    hudSync.hidden = performance.now() > syncShownUntil;
+    if (!hudSync.hidden) {
+      const ms = Math.round(settings.offset * 1000);
+      setText(hudSync, 'sync', `Sync ${ms > 0 ? '+' : ''}${ms} ms`);
+    }
+
+    // Level hint: the next orb is on the other level.
+    const next = state.nextOrb();
+    const showLvl = settings.hints && !!next && next.air !== state.py > 0.5 && next.t - state.now < 0.9 && !state.paused;
+    hudLvl.hidden = !showLvl;
+    if (showLvl && world) {
+      const sh = world.shipScreen();
+      const up = next!.air;
+      hudLvl.className = `lvl ${up ? 'up' : 'down'}`;
+      hudLvl.style.left = `${sh.x / ui}px`;
+      hudLvl.style.top = `${(sh.y + (up ? -1 : 1) * sh.ppl * 0.45) / ui}px`;
+    }
+  }
+
+  function popup(text: string, x: number, y: number, color: string, big = false) {
+    const p = el('div', { class: big ? 'pop big' : 'pop', text });
+    p.style.left = `${x / ui}px`;
+    p.style.top = `${y / ui}px`;
+    p.style.color = color;
+    pops.append(p);
+    setTimeout(() => p.remove(), big ? 1400 : 800);
+  }
+
+  state.onEvent = (type, n) => {
+    if (!world) return;
+    const sh = () => world!.shipScreen();
+    switch (type) {
+      case 'beat':
+        world.onBeat(n!);
+        break;
+      case 'hit': {
+        world.onHit(n!);
+        const s = sh();
+        popup(`+${10 * state.mult()}`, s.x + (Math.random() - 0.5) * 30, s.y - s.ppl * 0.6, world.theme.lanes[n!.c]);
+        rumble('hit');
+        break;
+      }
+      case 'milestone': {
+        const r = canvas.getBoundingClientRect();
+        popup(`${state.combo} combo`, r.width / 2, r.height * 0.3, '#ffffff', true);
+        rumble('milestone');
+        break;
+      }
+      case 'crash': {
+        world.onCrash(n!);
+        const s = sh();
+        popup('Crash', s.x, s.y - s.ppl * 0.6, world.theme.gate);
+        rumble('crash');
+        break;
+      }
+      case 'hop': {
+        world.onHop(n!);
+        const s = sh();
+        popup('Hop', s.x, s.y - s.ppl * 0.6, '#ffffff');
+        break;
+      }
+    }
+  };
+
+  // ---- main loop --------------------------------------------------------------------
+
+  let raf = 0;
+  let lastTs = 0;
+  let idleT = 0;
+
+  /**
+   * The game clock follows the audio clock. That one moves in steps of an audio block and its latency
+   * estimate wobbles, which made everything pinned to "now" (the ship, the pads under it) shiver against
+   * the smoothed camera. So the clock runs on frame time and is only steered gently towards the audio.
+   */
+  let clock = NaN;
+  function gameNow(dt: number) {
+    const c = engine.ctx!;
+    const raw = c.currentTime - L - (c.outputLatency || c.baseLatency || 0) + state.offset;
+    // Start, pause, a seek or a long hitch: take the audio time as it is.
+    if (state.paused || !(Math.abs(raw - clock - dt) < 0.06)) clock = raw;
+    else clock += dt + (raw - clock - dt) * damp(3, dt);
+    return clock;
+  }
+
+  let pausedDrawn = 0;
+
+  function frame(ts: number) {
+    raf = requestAnimationFrame(frame);
+    const dt = lastTs ? Math.min(0.1, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    pollPad();
+    if (!world) return;
+    world.showroom = !title.hidden;
+    if (state.running) {
+      const now = gameNow(dt);
+      if (!state.paused) {
+        state.update(now, dt);
+        passPortal(now);
+      }
+      // Nothing moves while paused: a few frames a second show a changed setting and leave the rest of the time to the menu.
+      if (!state.paused || ts - pausedDrawn > 120) {
+        world.render(now, state.paused ? 0 : dt);
+        pausedDrawn = ts;
+      }
+    } else {
+      // Title screen: glide along an empty road while the lights play.
+      idleT += dt;
+      state.now = idleT;
+      world.render(idleT, dt, true);
+    }
+    updateHud();
+  }
+
+  // ---- gamepad ------------------------------------------------------------------
+
+  const pad = { prev: {} as Record<string, boolean>, stick: false, index: -1, quietUntil: 0 };
+  /** The gamepad in use this frame. */
+  let curPad: PadData | null = null;
+  /** Whether it was read through the page's world (see padbridge.ts). */
+  let padViaPage = false;
+  let pageReply = '';
+  document.addEventListener(PAD_REPLY, (e) => (pageReply = String((e as CustomEvent).detail || '')));
+
+  function readPads(): PadData[] {
+    const own = livePads();
+    padViaPage = false;
+    if (own.length) return own.map(snapshot);
+    pageReply = '';
+    document.dispatchEvent(new CustomEvent(PAD_ASK));
+    if (!pageReply) return [];
+    try {
+      const list = JSON.parse(pageReply) as PadData[];
+      padViaPage = list.length > 0;
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
+  function activePad(): PadData | null {
+    return curPad;
+  }
+
+  function padName() {
+    const gp = activePad();
+    return gp ? gp.id.replace(/\s*\(.*\)\s*$/, '') || 'Gamepad' : '';
+  }
+
+  /** Picks the gamepad in use and notices when one appears or goes away. */
+  function trackPad() {
+    const pads = readPads();
+    const busy = (p: PadData | null | undefined) => !!p && p.pressed.some(Boolean);
+    // Racing wheels, flight sticks and the like report as gamepads too, often with a button or an axis
+    // held at rest. Real controllers have the standard mapping, and the buttons here assume it: only those count.
+    const pool = pads.filter((p) => p.standard);
+    let gp = pool.find((p) => p.index === pad.index) || null;
+    // With several controllers, the one whose buttons are pressed is the one in use.
+    if (!busy(gp)) gp = pool.find(busy) || gp || pool[0] || null;
+    const had = !!curPad;
+    curPad = gp;
+    if (gp && gp.index !== pad.index) {
+      pad.index = gp.index;
+      pad.prev = {};
+    }
+    if (!!gp === had) return;
+    if (!gp) pad.index = -1;
+    else if (performance.now() > pad.quietUntil) {
+      lastDevice = 'pad';
+      padHintUntil = performance.now() + 8000;
+    }
+    if (performance.now() > pad.quietUntil) toast(gp ? `${padName()} connected` : 'Gamepad disconnected', 2500);
+    if (!panel.hidden) renderPanel();
+  }
+
+  /** Polls the gamepad every frame while the game is open. Standard mapping. */
+  function pollPad() {
+    if (!isOpen) return;
+    trackPad();
+    const gp = curPad;
+    if (!gp) return;
+    const pressed = (i: number) => !!gp.pressed[i] || gp.buttons[i] > 0.5;
+    // True only on the frame the input goes down.
+    const down = (name: string, isDown: boolean) => {
+      const was = pad.prev[name];
+      pad.prev[name] = isDown;
+      return isDown && !was;
+    };
+    const ax = gp.axes[0] || 0;
+    const ay = gp.axes[1] || 0;
+    if (Math.abs(ax) > 0.5 || Math.abs(ay) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
+    const navUp = down('navUp', pressed(12) || ay < -0.6);
+    const navDown = down('navDown', pressed(13) || ay > 0.6);
+    const a = down('a', pressed(0));
+    const b = down('b', pressed(1));
+    const start = down('start', pressed(9));
+    const back = down('back', pressed(8));
+
+    if (!panel.hidden) {
+      if (start || b) togglePanel(false);
+      if (back) closeGame();
+      return;
+    }
+    if (!title.hidden) {
+      if (navUp) selectTitle(titleSel - 1);
+      if (navDown) selectTitle(titleSel + 1);
+      if (down('left', pressed(14) || ax < -0.6)) TITLE_ROWS[titleSel].move?.(-1);
+      if (down('right', pressed(15) || ax > 0.6)) TITLE_ROWS[titleSel].move?.(1);
+      if (a) {
+        pad.prev.up = true; // the same press must not also jump
+        titleEnter();
+      }
+      if (start) togglePanel();
+      if (back || b) closeGame();
+      return;
+    }
+    if (!state.running) {
+      if (a && !gate.hidden) gateBtn.click();
+      if (back || b) closeGame();
+      return;
+    }
+    if (paused) {
+      if (navUp) selectPause(pauseSel - 1);
+      if (navDown) selectPause(pauseSel + 1);
+      if (down('left', pressed(14) || ax < -0.6)) pauseMove(-1);
+      if (down('right', pressed(15) || ax > 0.6)) pauseMove(1);
+      if (a) {
+        pad.prev.up = true;
+        pauseEnter();
+      }
+      if (down('y', pressed(3)) || b) setPaused(false);
+      if (start) togglePanel();
+      return;
+    }
+    if (down('y', pressed(3))) setPaused(true);
+    if (down('left', pressed(14))) state.move(-1);
+    if (down('right', pressed(15))) state.move(1);
+    if (Math.abs(ax) > 0.25) {
+      state.analog(ax);
+      pad.stick = true;
+    } else if (pad.stick) {
+      pad.stick = false;
+      state.analog(null);
+    }
+    const up = pressed(0) || pressed(7) || pressed(12) || ay < -0.6;
+    if (up !== !!pad.prev.up) state.up(up);
+    pad.prev.up = up;
+    if (b || navDown) state.land();
+    if (start) togglePanel();
+    if (back) closeGame();
+    if (down('lb', pressed(4))) nudgeOffset(-0.01);
+    if (down('rb', pressed(5))) nudgeOffset(0.01);
+  }
+
+  function rumble(kind: 'hit' | 'milestone' | 'crash') {
+    if (!settings.rumble || !curPad) return;
+    const fx: RumbleFx = {
+      hit: { duration: 35, weakMagnitude: 0.3, strongMagnitude: 0 },
+      milestone: { duration: 120, weakMagnitude: 0.5, strongMagnitude: 0.3 },
+      crash: { duration: 200, weakMagnitude: 0.4, strongMagnitude: 0.9 },
+    }[kind];
+    if (padViaPage) document.dispatchEvent(new CustomEvent(PAD_RUMBLE, { detail: JSON.stringify({ index: curPad.index, fx }) }));
+    else playRumble(curPad.index, fx);
+  }
+
+  // ---- open / close -----------------------------------------------------------------
+
+  function openGame() {
+    if (isOpen) return;
+    isOpen = true;
+    fitToPlayerBar();
+    overlay.hidden = false;
+    launch.hidden = true;
+    if (!world) {
+      try {
+        world = new World(canvas, state);
+        appliedQuality = '';
+        appliedTheme = world.theme.id;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (opts.rootId === 'yousurf-dev') Object.assign(window as any, { __ysWorld: world, __ysState: state });
+      } catch (e) {
+        console.error('[YouSurf] WebGL failed', e);
+        showGate('3D graphics are not available in this browser (WebGL is off).', 'Close');
+        gateBtn.onclick = () => closeGame();
+        return;
+      }
+    }
+    applySettings();
+    pad.prev = {};
+    // A pad that is already there when the game opens is not news.
+    pad.quietUntil = performance.now() + 1200;
+    lastTs = 0;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(frame);
+    showTitle();
+  }
+
+  function showTitle() {
+    state.stop();
+    state.track.reset(idleT);
+    world?.reset();
+    pauseMenu.hidden = true;
+    portalAt = flashAt = NaN;
+    world?.setHud({ visible: false, score: 0, best: 0, mult: 1, combo: 0, acc: 100 }, 0);
+    actionSel = 0;
+    selectTitle(0);
+    showMenu(title);
+    fillTrack(titleTrack, song);
+    applyWorld();
+  }
+
+  async function begin() {
+    if (!isOpen || !world) return;
+    title.hidden = true;
+    gate.hidden = true;
+    let running = false;
+    try {
+      running = await engine.prepare();
+    } catch (e) {
+      return showGate(`Audio couldn't start: ${(e as Error).message}`, 'Try again');
+    }
+    if (!isOpen) return;
+    if (!running) return showGate('Chrome needs one click before the game can play audio.', 'Start');
+    try {
+      engine.attach();
+    } catch (e) {
+      if ((e as Error).message === 'NO_MEDIA') return showGate('Start any song on YouTube Music first.', 'Try again');
+      return showGate(
+        "Can't connect to the player. Another extension (an equalizer or volume booster) may already control this tab's audio. Turn it off and reload the page.",
+        'Try again'
+      );
+    }
+    engine.setDelayed(true);
+    const ctx = engine.ctx!;
+    state.start(ctx.currentTime, ctx.currentTime);
+    world.reset();
+    lastCount = -1;
+    renderSong();
+    // The run starts through a portal with the song's name, right where its first sound is heard.
+    heard = song;
+    openPortal(ctx.currentTime, undefined);
+    engine.startAnalysis(
+      (n) => state.addNote(n),
+      (f) => state.addFrame(f)
+    );
+  }
+
+  /** Ends the run and puts the audio back to live. Returns whether it was paused. */
+  function endRun() {
+    const wasPaused = paused;
+    if (paused) {
+      paused = false;
+      state.paused = false;
+      engine.ctx?.resume().catch(() => {});
+    }
+    if (state.running) {
+      recordBest(song);
+      state.stop();
+    }
+    engine.stopAnalysis();
+    engine.setDelayed(false, wasPaused);
+    pauseMenu.hidden = true;
+    hideResult();
+    return wasPaused;
+  }
+
+  function toTitle() {
+    if (!isOpen) return;
+    const wasPaused = endRun();
+    gate.hidden = true;
+    showTitle();
+    // The menu plays the song live again.
+    const v = engine.video;
+    if (wasPaused && v && v.paused && !v.ended) v.play().catch(() => {});
+  }
+
+  function closeGame() {
+    if (!isOpen) return;
+    isOpen = false;
+    endRun();
+    togglePanel(false);
+    cancelAnimationFrame(raf);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    overlay.hidden = true;
+    gate.hidden = true;
+    title.hidden = true;
+    launch.hidden = false;
+  }
+
+  function toggle() {
+    if (isOpen) closeGame();
+    else openGame();
+  }
+
+  // ---- pause ------------------------------------------------------------------------
+  // Pausing freezes the AudioContext too: the 3 s in the delay line wait for us
+  // instead of playing out, and the road stops exactly where the music stopped.
+
+  let paused = false;
+  let pauseTimer = 0;
+
+  function selectPause(i: number) {
+    pauseSel = (i + pauseRows.length) % pauseRows.length;
+    pauseRows.forEach((r, j) => r.classList.toggle('sel', j === pauseSel));
+    songBtns.forEach((b, j) => b.classList.toggle('sel', pauseSel === SONG_ROW && j === songSel));
+  }
+
+  /** The player's own previous / next button. */
+  function playerButton(dir: number) {
+    return document.querySelector<HTMLElement>(`ytmusic-player-bar ${dir < 0 ? '.previous-button' : '.next-button'}`);
+  }
+
+  /** From the pause menu: go to the next or the previous song. The portal for it opens by itself when the player switches. */
+  async function skipSong(dir: number) {
+    const btn = playerButton(dir);
+    const v = engine.video;
+    if (!btn || !v) return toast("Can't reach the player's buttons. Use the player bar below.");
+    const from = song?.key;
+    // Late in a song the player's "previous" only rewinds it: start from zero so it really steps back.
+    if (dir < 0) v.currentTime = 0;
+    await setPaused(false);
+    const t = engine.ctx ? engine.ctx.currentTime : NaN;
+    btn.click();
+    // Nothing to step to (the first song of the queue): the player starts this one again, so treat it as a restart.
+    window.setTimeout(() => {
+      if (isOpen && state.running && !paused && song?.key === from && Number.isNaN(portalAt) && !Number.isNaN(t)) openPortal(t, song);
+    }, 1200);
+  }
+
+  /** From the pause menu: play this song from the start. A portal marks the spot where it begins again. */
+  async function restartSong() {
+    const v = engine.video;
+    if (!v) return;
+    v.currentTime = 0;
+    await setPaused(false);
+    if (engine.ctx && state.running && !paused) openPortal(engine.ctx.currentTime, song);
+  }
+
+  async function setPaused(on: boolean) {
+    if (!isOpen || !state.running || on === paused) return;
+    paused = on;
+    state.paused = on;
+    if (on) {
+      songSel = 1;
+      selectPause(0);
+      showMenu(pauseMenu);
+      fillTrack(pauseTrack, song);
+    } else {
+      pauseMenu.hidden = true;
+    }
+    const v = engine.video;
+    if (on) {
+      if (v && !v.paused) v.pause();
+      await engine.ctx!.suspend().catch(() => {});
+    } else {
+      await engine.ctx!.resume().catch(() => {});
+      if (v && v.paused && !v.ended) v.play().catch(() => {});
+    }
+  }
+
+  // The player itself (its button, media keys) pauses and plays too. 'pause' doesn't bubble: listen in capture.
+  document.addEventListener(
+    'pause',
+    (e) => {
+      if (!isOpen || e.target !== engine.video) return;
+      clearTimeout(pauseTimer);
+      // Short pauses happen while YouTube Music switches songs: ignore those, and a finished song.
+      pauseTimer = window.setTimeout(() => {
+        const v = engine.video;
+        if (v && v.paused && !v.ended) setPaused(true);
+      }, 300);
+    },
+    true
+  );
+  document.addEventListener(
+    'play',
+    (e) => {
+      if (e.target !== engine.video) return;
+      clearTimeout(pauseTimer);
+      if (paused) setPaused(false);
+    },
+    true
+  );
+
+  // ---- results ------------------------------------------------------------------------
+
+  let resultTimer = 0;
+
+  function gradeOf(acc: number): [string, string] {
+    if (acc >= 95) return ['S', 'var(--l2)'];
+    if (acc >= 85) return ['A', 'var(--l1)'];
+    if (acc >= 70) return ['B', 'var(--l0)'];
+    if (acc >= 50) return ['C', 'var(--text)'];
+    return ['D', 'var(--muted)'];
+  }
+
+  function showResult(s: Song, isBest: boolean) {
+    const acc = state.total ? Math.round((state.hits / state.total) * 100) : 100;
+    const [letter, color] = gradeOf(acc);
+    const stat = (v: string, label: string) => el('div', {}, el('b', { text: v }), el('span', { text: label }));
+    const grade = el('div', { class: 'grade', text: letter });
+    grade.style.color = color;
+    result.replaceChildren(
+      grade,
+      el(
+        'div',
+        {},
+        el('div', { class: 't' }, s.title, ...(isBest ? [el('span', { class: 'newbest', text: 'New best' })] : [])),
+        el('div', { class: 'a', text: s.artist || '' }),
+        el('div', { class: 'stats' }, stat(state.score.toLocaleString(), 'Score'), stat(`${acc}%`, 'Accuracy'), stat(String(state.maxCombo), 'Longest combo'))
+      )
+    );
+    result.hidden = true;
+    void result.offsetWidth; // restart the entrance
+    result.hidden = false;
+    clearTimeout(resultTimer);
+    resultTimer = window.setTimeout(hideResult, 7000);
+  }
+
+  function hideResult() {
+    clearTimeout(resultTimer);
+    result.hidden = true;
+  }
+
+  // ---- songs and best scores ----------------------------------------------------
+
+  function readSong(): Song | null {
+    let name = '';
+    let artist = '';
+    let artUrl = '';
+    const md = navigator.mediaSession?.metadata;
+    if (md && md.title) {
+      name = md.title;
+      artist = md.artist || '';
+      if (md.artwork && md.artwork.length) artUrl = md.artwork[md.artwork.length - 1].src;
+    } else {
+      const bar = document.querySelector('ytmusic-player-bar');
+      name = bar?.querySelector('.title')?.textContent?.trim() || '';
+      artist = bar?.querySelector('.byline')?.textContent?.split('•')[0]?.trim() || '';
+      artUrl = (bar?.querySelector('img') as HTMLImageElement | null)?.src || '';
+    }
+    return name ? { key: `${name}|${artist}`, title: name, artist, art: artUrl } : null;
+  }
+
+  /** Saves the score if it beats the best for this song. Returns true when it did. */
+  function recordBest(s: Song | null) {
+    if (!s || !state.score) return false;
+    const isBest = state.score > (bests[s.key] || 0);
+    if (isBest) {
+      bests[s.key] = state.score;
+      save({ bests });
+    }
+    return isBest;
+  }
+
+  // ---- portals between songs ---------------------------------------------------------
+  // Sound detected now is heard LOOKAHEAD seconds later, so a new song is known that long before
+  // it is heard: time enough to put a portal on the road exactly where it starts.
+
+  /** The song being heard (the player may already be on the next one). */
+  let heard: Song | null = null;
+  /** Road time when the ship reaches the portal, and when the camera does; NaN = no portal ahead. */
+  let portalAt = NaN;
+  let flashAt = NaN;
+  /** The song that ends at the portal; undefined at the start of a run. */
+  let portalPrev: Song | null | undefined;
+
+  function openPortal(t: number, prev: Song | null | undefined) {
+    if (!world) return;
+    // Skipping through songs: keep the first one that was really played for the results.
+    if (Number.isNaN(portalAt) || prev === undefined) portalPrev = prev;
+    portalAt = t;
+    flashAt = NaN;
+    world.openPortal(t, song ? { title: song.title, artist: song.artist, art: song.art } : null, currentTheme());
+  }
+
+  /** The ship flies through the portal: the old song's score is settled. A moment later the camera follows and the world changes. */
+  function passPortal(now: number) {
+    if (now >= portalAt) {
+      flashAt = portalAt + CAM_BACK / state.cfg.speed + 0.08;
+      portalAt = NaN;
+      if (portalPrev !== undefined) {
+        const isBest = recordBest(portalPrev);
+        if (portalPrev && state.total >= 10) showResult(portalPrev, isBest);
+        state.resetScore();
+      }
+      heard = song;
+    }
+    if (now >= flashAt) {
+      flashAt = NaN;
+      applyWorld();
+      const t = currentTheme();
+      flashEl.style.background = `radial-gradient(circle at 50% 46%, #fff 0, ${t.sky.hor} 45%, ${t.sky.mid} 100%)`;
+      flashEl.hidden = true;
+      void flashEl.offsetWidth; // restart the fade
+      flashEl.hidden = false;
+      clearTimeout(flashTimer);
+      flashTimer = window.setTimeout(() => (flashEl.hidden = true), 900);
+    }
+  }
+  let flashTimer = 0;
+
+  function switchSong(prev: Song | null) {
+    const ctx = engine.ctx;
+    if (isOpen && state.running && ctx && !paused) {
+      // The change was noticed a little after it happened (the check runs four times a second).
+      openPortal(ctx.currentTime - 0.12, prev);
+      renderSong();
+      return;
+    }
+    if (state.running) {
+      recordBest(prev);
+      state.resetScore();
+    }
+    heard = song;
+    applyWorld();
+    renderSong();
+  }
+
+  let tick = 0;
+  setInterval(() => {
+    const s = readSong();
+    const key = s ? s.key : '';
+    if (key === (song ? song.key : '')) {
+      if (s && song && s.art !== song.art) {
+        song.art = s.art;
+        renderSong();
+      }
+    } else {
+      const prev = song;
+      song = s;
+      switchSong(prev);
+    }
+    if (++tick % 4 === 0 && isOpen && state.running && engine.ctx?.state === 'running' && gate.hidden) {
+      try {
+        engine.attach(); // YouTube Music might swap the <video> element
+      } catch {
+        // No video right now: try again next second.
+      }
+    }
+  }, 250);
+
+  // ---- input ----------------------------------------------------------------------
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!world || !settings.mouse || !state.running || state.paused) return;
+    const r = canvas.getBoundingClientRect();
+    const sh = world.shipScreen();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    state.pointer(e.clientX, e.clientY, (x - sh.lane0) / sh.ppl, y < sh.y - sh.ppl * 0.6);
+  });
+
+  /** A button of ours has keyboard focus: Enter and Space belong to it, not to the game. */
+  function onOwnButton(e: KeyboardEvent) {
+    const target = e.composedPath()[0] as HTMLElement | undefined;
+    return !!target && target.tagName === 'BUTTON' && root.contains(target) && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space');
+  }
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      lastDevice = 'keys';
+      // e.code, so it works on any keyboard layout.
+      const k = e.code;
+      // Let a focused slider in the settings use its own arrow keys.
+      const target = e.composedPath()[0] as HTMLElement | undefined;
+      if (target && target.tagName === 'INPUT' && k.startsWith('Arrow')) return;
+      if (onOwnButton(e)) {
+        e.stopImmediatePropagation(); // keep it away from the player's own shortcuts
+        return;
+      }
+      const enter = k === 'Enter' || k === 'NumpadEnter' || k === 'Space';
+      const upKey = k === 'ArrowUp' || k === 'KeyW';
+      const downKey = k === 'ArrowDown' || k === 'KeyS';
+      const leftKey = k === 'ArrowLeft' || k === 'KeyA';
+      const rightKey = k === 'ArrowRight' || k === 'KeyD';
+      let handled = true;
+      if (k === 'Escape') {
+        if (!panel.hidden) togglePanel(false);
+        else if (paused) setPaused(false);
+        else closeGame();
+      } else if (k === 'KeyO') togglePanel();
+      else if (k === 'KeyF') toggleFull();
+      else if (!title.hidden) {
+        if (enter) titleEnter();
+        else if (upKey) selectTitle(titleSel - 1);
+        else if (downKey) selectTitle(titleSel + 1);
+        else if (leftKey) TITLE_ROWS[titleSel].move?.(-1);
+        else if (rightKey) TITLE_ROWS[titleSel].move?.(1);
+        else handled = false;
+      } else if (!state.running) {
+        if (enter && !gate.hidden) gateBtn.click();
+        else handled = false;
+      } else if (paused) {
+        if (k === 'KeyP') setPaused(false);
+        else if (upKey) selectPause(pauseSel - 1);
+        else if (downKey) selectPause(pauseSel + 1);
+        else if (leftKey) pauseMove(-1);
+        else if (rightKey) pauseMove(1);
+        else if (enter) pauseEnter();
+        else handled = false;
+      } else if (k === 'KeyP') setPaused(true);
+      else if (leftKey) state.move(-1);
+      else if (rightKey) state.move(1);
+      else if (/^(Digit|Numpad)[123]$/.test(k)) state.lane(Number(k.slice(-1)) - 1);
+      else if (upKey || k === 'Space') !e.repeat && state.up(true);
+      else if (downKey) state.land();
+      else if (k === 'BracketLeft') nudgeOffset(-0.01);
+      else if (k === 'BracketRight') nudgeOffset(0.01);
+      else handled = false;
+      if (handled) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  window.addEventListener(
+    'keyup',
+    (e) => {
+      if (!isOpen) return;
+      if (onOwnButton(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      const k = e.code;
+      if (state.running && (k === 'ArrowUp' || k === 'KeyW' || k === 'Space')) {
+        state.up(false);
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
+
+  window.addEventListener('resize', () => isOpen && fitToPlayerBar());
+
+  try {
+    ext?.runtime?.onMessage?.addListener((m: { type?: string }, _sender: unknown, sendResponse: (r: unknown) => void) => {
+      if (m && m.type === 'ys-toggle') {
+        toggle();
+        sendResponse({ ok: true });
+      }
+    });
+  } catch {
+    // Not running as an extension (dev build).
+  }
+
+  return { open: openGame, close: closeGame };
+}
+
+export type { Note };

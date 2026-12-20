@@ -1,0 +1,383 @@
+/*
+ * Game state and rules, independent of rendering.
+ *
+ * Time model: an onset detected at analyser time t is heard at t + LOOKAHEAD
+ * + outputLatency. Game "now" is the heard time, so a note reaches the ship
+ * exactly when now === note.t.
+ */
+import type { Frame, Onset } from '../audio/engine';
+import { BAR_COUNT } from '../audio/engine';
+import { Track, newSample } from './track';
+import {
+  type Cfg, type Options, CAM_BACK, DEFAULTS, JUMP_T, LAYOUTS, PHRASE, clamp, damp, lerp, makeCfg,
+} from './config';
+
+export type NoteKind = 'orb' | 'block';
+/** 0 = coming, 1 = hit / crashed, 2 = missed / passed, 3 = skipped (tab was hidden). */
+export type NoteState = 0 | 1 | 2 | 3;
+
+export interface Note {
+  id: number;
+  t: number;
+  lane: number;
+  band: number;
+  c: number; // color index
+  kind: NoteKind;
+  air: boolean;
+  strength: number;
+  state: NoteState;
+  dead?: boolean;
+}
+
+export type GameEvent = 'hit' | 'miss' | 'crash' | 'hop' | 'beat' | 'milestone';
+
+let nextId = 1;
+
+export class GameState {
+  opts: Options = { ...DEFAULTS };
+  cfg: Cfg = makeCfg(this.opts);
+  track = new Track();
+  notes: Note[] = [];
+  /** Audio frames waiting to be heard, and the one being heard now. */
+  private frames: Frame[] = [];
+  frame: Frame | null = null;
+  lvl = { low: 0, mid: 0, high: 0, rms: 0 };
+  bars = new Float32Array(BAR_COUNT);
+
+  // Player: x in lanes (-1..1), y 0 = road, 1 = upper level.
+  px = 0;
+  targetX = 0;
+  vx = 0;
+  py = 0;
+  private holdUp = false;
+  private jumpT = 0;
+  mouseMode = false;
+  private mouseUp = false;
+  private mouseAnchor: { x: number; y: number } | null = null;
+
+  // Note placement.
+  private layout = 0;
+  private noteCount = 0;
+  // Upper level comes in short runs with a rest on the road between them.
+  private airMode = false;
+  private airRun = 0;
+  private groundRun = 0;
+  private overstay = 0;
+  /** Notes in a row in the current lane. */
+  private streak = 0;
+  private prevNote: Note | null = null;
+  private lastBlockT = -1;
+
+  score = 0;
+  combo = 0;
+  maxCombo = 0;
+  hits = 0;
+  total = 0;
+
+  offset = 0;
+  running = false;
+  paused = false;
+  startAt = 0;
+  /** Wall clock (s) of the last detected note, to notice that nothing is playing. */
+  lastNoteAt = 0;
+  now = 0;
+  private lastNow: number | undefined;
+
+  /** Diving downhill 0..1 (drives speed effects). */
+  drop = 0;
+  pitch = 0;
+  pulse = 0;
+  shake = 0;
+  /** Color of the last caught orb (ship trim). */
+  glowC = 1;
+
+  onEvent: (type: GameEvent, note: Note | null) => void = () => {};
+
+  private tmp = newSample();
+
+  setOptions(o: Options) {
+    this.opts = { ...o };
+    this.cfg = makeCfg(this.opts);
+    this.offset = o.offset;
+    if (!o.mouse) this.keyInput();
+    // No upper level: nothing to jump for, the ship stays on the road.
+    if (!o.air) {
+      this.holdUp = false;
+      this.jumpT = 0;
+    }
+  }
+
+  mult() {
+    return Math.min(8, 1 + Math.floor(this.combo / 10));
+  }
+
+  start(t0: number, ctxTime: number) {
+    this.notes = [];
+    this.frames = [];
+    this.frame = null;
+    this.px = this.targetX = this.vx = this.py = 0;
+    this.holdUp = false;
+    this.jumpT = 0;
+    this.keyInput();
+    this.layout = 0;
+    this.noteCount = 0;
+    this.airMode = false;
+    this.airRun = 0;
+    this.groundRun = 6;
+    this.overstay = 0;
+    this.streak = 0;
+    this.prevNote = null;
+    this.lastBlockT = -1;
+    this.drop = this.pitch = this.pulse = this.shake = 0;
+    this.lastNow = undefined;
+    this.track.reset(t0);
+    this.resetScore();
+    this.running = true;
+    this.paused = false;
+    this.startAt = ctxTime;
+    this.lastNoteAt = performance.now() / 1000;
+  }
+
+  stop() {
+    this.running = false;
+    // Back on the middle lane and on the ground, so the title menu finds the ship where it expects it.
+    this.px = this.targetX = this.vx = this.py = 0;
+    this.holdUp = false;
+    this.jumpT = 0;
+  }
+
+  resetScore() {
+    this.score = this.combo = this.maxCombo = this.hits = this.total = 0;
+  }
+
+  // ---- input ----------------------------------------------------------------
+
+  /** Keys, stick or buttons were used: hand control back from the mouse. */
+  keyInput() {
+    this.mouseMode = false;
+    this.mouseAnchor = null;
+  }
+
+  move(dir: number) {
+    this.keyInput();
+    this.targetX = clamp(Math.round(this.targetX) + dir, -1, 1);
+  }
+
+  /** Number keys, Guitar Hero style: straight to lane 0, 1 or 2. */
+  lane(i: number) {
+    this.keyInput();
+    this.targetX = clamp(i - 1, -1, 1);
+  }
+
+  /** Up pressed: jump. Held: keep flying. Only with the upper level on. */
+  up(down: boolean) {
+    this.keyInput();
+    if (!this.opts.air) return;
+    if (down && !this.holdUp) this.jumpT = JUMP_T;
+    this.holdUp = down;
+  }
+
+  /** Analog stick: continuous lane position; null = released, settle on the nearest lane. */
+  analog(x: number | null) {
+    this.keyInput();
+    if (x === null) this.targetX = clamp(Math.round(this.px), -1, 1);
+    else this.targetX = clamp(x * 1.2, -1, 1);
+  }
+
+  /** Down pressed: drop back to the road right away. */
+  land() {
+    this.keyInput();
+    this.holdUp = false;
+    this.jumpT = 0;
+  }
+
+  /**
+   * Mouse: lane from the horizontal position, fly when above the ship.
+   * Takes over only after a deliberate move, so a bumped mouse doesn't steal the ship from the keys.
+   */
+  pointer(clientX: number, clientY: number, lanePos: number, aboveShip: boolean) {
+    if (!this.mouseMode) {
+      const a = this.mouseAnchor;
+      if (!a) {
+        this.mouseAnchor = { x: clientX, y: clientY };
+        return;
+      }
+      if (Math.hypot(clientX - a.x, clientY - a.y) < 40) return;
+    }
+    this.mouseMode = true;
+    this.targetX = clamp(lanePos, -1, 1);
+    this.mouseUp = aboveShip;
+  }
+
+  // ---- feed from the audio engine -----------------------------------------------
+
+  addNote(n: Onset) {
+    const cfg = this.cfg;
+    if (!this.opts.layouts) this.layout = 0;
+    else if (this.noteCount > 0 && this.noteCount % PHRASE === 0) {
+      let next = this.layout;
+      while (next === this.layout) next = (Math.random() * LAYOUTS.length) | 0;
+      this.layout = next;
+    }
+    this.noteCount++;
+    const p = this.prevNote;
+    const gap = p ? n.t - p.t : 9;
+
+    // Upper level, Beat Saber style: an accent on mids/highs starts a short flying run,
+    // then the road gets a rest of several notes before the next one.
+    let air = false;
+    if (!this.opts.air) {
+      this.airMode = false;
+      this.groundRun = 4;
+    } else {
+      let want = this.airMode ? this.airRun > 0 : this.groundRun <= 0 && n.band !== 0 && n.strength > cfg.airK;
+      // A level flip needs a breath. If the notes are too tight, hold the level a little longer (not forever).
+      if (want !== this.airMode && gap < 0.24 && this.overstay < 3) {
+        want = this.airMode;
+        this.overstay++;
+      }
+      if (want !== this.airMode) {
+        this.airMode = want;
+        this.overstay = 0;
+        if (want) this.airRun = cfg.airRun + ((Math.random() * 2) | 0);
+        else this.groundRun = cfg.airRest + ((Math.random() * 4) | 0);
+      }
+      if (this.airMode) this.airRun--;
+      else this.groundRun--;
+      air = this.airMode;
+    }
+
+    // The band picks the lane, then it is pulled towards what the player can reach in time:
+    // close notes stay in the lane, far lanes go through the middle one, and easier modes
+    // keep a few notes in a row and never change the lane and the level at once.
+    let lane = LAYOUTS[this.layout][n.band];
+    if (p && lane !== p.lane) {
+      const calm = gap >= cfg.holdBreak;
+      if (gap < cfg.stepGap || (!calm && (this.streak < cfg.hold || (cfg.hold > 1 && air !== p.air)))) lane = p.lane;
+      else if (Math.abs(lane - p.lane) > 1 && gap < cfg.farGap) lane = 1;
+    }
+    this.streak = p && lane === p.lane ? this.streak + 1 : 1;
+
+    for (const o of this.notes) {
+      if (o.kind === 'block' && o.lane === lane && Math.abs(o.t - n.t) < 0.35) o.dead = true;
+    }
+    const c = this.opts.colors === 'band' ? n.band : lane;
+    const note: Note = { id: nextId++, t: n.t, lane, band: n.band, c, kind: 'orb', air, strength: n.strength, state: 0 };
+    this.notes.push(note);
+    this.prevNote = note;
+    this.lastNoteAt = performance.now() / 1000;
+
+    if (cfg.blocks && !air && n.strength > 2.4 && Math.random() < 0.35 && n.t - this.lastBlockT > 0.7) {
+      const free = [0, 1, 2].filter(
+        (l) => l !== lane && !this.notes.some((o) => o.kind === 'orb' && o.lane === l && Math.abs(o.t - n.t) < 0.35)
+      );
+      if (free.length) {
+        const bl = free[(Math.random() * free.length) | 0];
+        this.notes.push({ id: nextId++, t: n.t, lane: bl, band: n.band, c: bl, kind: 'block', air: false, strength: n.strength, state: 0 });
+        this.lastBlockT = n.t;
+      }
+    }
+  }
+
+  addFrame(f: Frame) {
+    this.frames.push(f);
+    if (this.frames.length > 600) this.frames.splice(0, this.frames.length - 600);
+    this.track.push(f, this.cfg);
+  }
+
+  // ---- update ---------------------------------------------------------------------
+
+  update(now: number, dt: number) {
+    this.now = now;
+    const prevX = this.px;
+    this.px += (this.targetX - this.px) * damp(18, dt);
+    this.vx = dt > 0 ? (this.px - prevX) / dt : 0;
+
+    // Vertical: quick rise, a touch slower fall, so a jump reads as an arc.
+    this.jumpT = Math.max(0, this.jumpT - dt);
+    const wantUp = this.opts.air && (this.mouseMode ? this.mouseUp : this.holdUp || this.jumpT > 0);
+    const ty = wantUp ? 1 : 0;
+    this.py += (ty - this.py) * damp(ty > this.py ? 16 : 10, dt);
+
+    // Audio frame being heard right now.
+    while (this.frames.length && this.frames[0].t <= now) this.frame = this.frames.shift()!;
+    const f = this.frame;
+    if (f) {
+      const a = damp(12, dt);
+      this.lvl.low = lerp(this.lvl.low, f.low, a);
+      this.lvl.mid = lerp(this.lvl.mid, f.mid, a);
+      this.lvl.high = lerp(this.lvl.high, f.high, a);
+      this.lvl.rms = lerp(this.lvl.rms, f.rms, a);
+      const b = damp(20, dt);
+      for (let i = 0; i < this.bars.length; i++) this.bars[i] = lerp(this.bars[i], f.bars[i], b);
+    }
+
+    // Slope around the ship: diving downhill drives speed effects.
+    const sp = this.cfg.speed;
+    const behind = this.track.at(now - CAM_BACK / sp, sp, this.tmp).h;
+    const ahead = this.track.at(now + 0.5, sp, this.tmp).h;
+    const slope = (ahead - behind) / (CAM_BACK + 0.5 * sp);
+    this.pitch = lerp(this.pitch, clamp(slope, -0.4, 0.4), damp(3, dt));
+    const dropTarget = this.opts.fx ? clamp((-this.pitch - 0.06) * 5, 0, 1) : 0;
+    this.drop = lerp(this.drop, dropTarget, damp(4, dt));
+    this.track.trim(now - CAM_BACK / sp - 1.5);
+
+    // Coming back from a hidden tab: let old notes go without punishing.
+    const skip = this.lastNow !== undefined && now - this.lastNow > 0.5;
+    this.lastNow = now;
+
+    for (const n of this.notes) {
+      if (n.state !== 0 || n.dead || n.t > now) continue;
+      if (skip) {
+        n.state = 3;
+        continue;
+      }
+      this.onEvent('beat', n);
+      const d = Math.abs(this.px - (n.lane - 1));
+      const up = this.py > 0.5;
+      if (n.kind === 'orb') {
+        this.total++;
+        if (d < 0.55 && up === n.air) {
+          n.state = 1;
+          this.hit(n);
+        } else {
+          n.state = 2;
+          this.combo = 0;
+          this.onEvent('miss', n);
+        }
+      } else if (d < 0.42 && this.py < 0.45) {
+        n.state = 1;
+        this.combo = 0;
+        this.shake = 0.35;
+        this.score = Math.max(0, this.score - 30);
+        this.onEvent('crash', n);
+      } else {
+        n.state = 2;
+        if (d < 0.42) {
+          this.score += 20 * this.mult();
+          this.onEvent('hop', n);
+        }
+      }
+    }
+    this.notes = this.notes.filter((n) => !n.dead && n.t > now - 1.5);
+
+    this.shake = Math.max(0, this.shake - dt);
+    this.pulse = Math.max(0, this.pulse - dt * 3);
+  }
+
+  private hit(n: Note) {
+    this.combo++;
+    this.hits++;
+    this.maxCombo = Math.max(this.maxCombo, this.combo);
+    this.score += 10 * this.mult();
+    this.glowC = n.c;
+    this.pulse = 1;
+    this.onEvent('hit', n);
+    if (this.combo % 25 === 0) this.onEvent('milestone', n);
+  }
+
+  /** The next coming orb (for the level hint). */
+  nextOrb(): Note | undefined {
+    return this.notes.find((n) => n.state === 0 && n.kind === 'orb' && !n.dead);
+  }
+}

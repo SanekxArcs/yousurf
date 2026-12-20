@@ -1,0 +1,25 @@
+{
+  "name": "yousurf",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Chill rhythm runner that builds its road from the song you play on YouTube Music",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "compile": "tsc --noEmit",
+    "postinstall": "wxt prepare",
+    "dev:bundle": "esbuild dev/entry.ts --bundle --format=iife --outfile=dev/bundle.js --log-level=warning",
+    "dev:serve": "node dev/serve.js"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "wxt": "^0.21.5"
+  }
+}
