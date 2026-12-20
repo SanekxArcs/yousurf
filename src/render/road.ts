@@ -3,15 +3,60 @@
  * and three solid strike pads under the ship. Its far end fades out where new notes appear.
  */
 import * as THREE from 'three';
-import { CAM_BACK, HALF_W, STRIPE, TAIL } from '../game/config';
+import { CAM_BACK, HALF_W, STRIPE } from '../game/config';
 import { TONE, fresh, type Part, type Space, glsl } from './space';
 import type { Theme } from './themes';
 
 const ROWS = 240;
-const L = 3; // seconds of road ahead of the ship (the audio lookahead)
 const CURB_W = 0.13;
 const CURB_H = 0.08;
 const SLAB = 0.34;
+/** Fret labels: a disc lying inside each pad's ring. */
+const LABEL_SIZE = 0.52;
+
+/** A button name painted on a pad: a letter, or one of the PlayStation shapes. */
+export type PadLabel = { text: string; color: string };
+
+function drawLabel(g: CanvasRenderingContext2D, l: PadLabel) {
+  const n = g.canvas.width;
+  const c = n / 2;
+  g.clearRect(0, 0, n, n);
+  g.beginPath();
+  g.arc(c, c, n * 0.46, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(8, 8, 16, 0.85)';
+  g.fill();
+  g.lineWidth = n * 0.06;
+  g.strokeStyle = l.color;
+  g.stroke();
+  g.fillStyle = g.strokeStyle = l.color;
+  g.lineWidth = n * 0.07;
+  g.lineJoin = 'round';
+  const r = n * 0.2;
+  g.beginPath();
+  if (l.text === 'square') g.rect(c - r * 0.85, c - r * 0.85, r * 1.7, r * 1.7);
+  else if (l.text === 'triangle') {
+    g.moveTo(c, c - r * 1.05);
+    g.lineTo(c + r * 1.05, c + r * 0.75);
+    g.lineTo(c - r * 1.05, c + r * 0.75);
+    g.closePath();
+  } else if (l.text === 'circle') g.arc(c, c, r, 0, Math.PI * 2);
+  else if (l.text === 'cross') {
+    g.moveTo(c - r, c - r);
+    g.lineTo(c + r, c + r);
+    g.moveTo(c + r, c - r);
+    g.lineTo(c - r, c + r);
+  } else {
+    // Key names can be long ("Space", "Num 1"): smaller type for longer ones.
+    const len = [...l.text].length;
+    const size = len <= 1 ? 0.5 : len === 2 ? 0.38 : len <= 4 ? 0.27 : 0.21;
+    g.font = `700 ${Math.round(n * size)}px Bahnschrift, "Segoe UI", Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(l.text, c, c + n * 0.03);
+    return;
+  }
+  g.stroke();
+}
 
 function ribbon(rows: number, withUv: boolean) {
   const g = new THREE.BufferGeometry();
@@ -58,7 +103,10 @@ export class Road implements Part {
   private stripMats: THREE.ShaderMaterial[][] = [];
   private pads: THREE.Mesh[] = [];
   private padMats: THREE.MeshStandardMaterial[] = [];
+  private labels: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; g: CanvasRenderingContext2D; tex: THREE.CanvasTexture }[] = [];
+  private labelKey = '';
   private s = fresh();
+  private s2 = fresh();
   private v = new THREE.Vector3();
   private c = new THREE.Color();
 
@@ -180,6 +228,35 @@ export class Road implements Part {
       this.padMats.push(m);
       scene.add(pad);
     }
+
+    // Fret labels: which button picks each lane. Hidden unless the frets layout is on.
+    const labelGeo = new THREE.PlaneGeometry(LABEL_SIZE, LABEL_SIZE).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 3; i++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+      const mesh = new THREE.Mesh(labelGeo, mat);
+      mesh.renderOrder = 4;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.labels.push({ mesh, mat, g: canvas.getContext('2d')!, tex });
+    }
+  }
+
+  /** Paints the button names on the lanes, or hides them (null). */
+  setLabels(labels: PadLabel[] | null) {
+    const key = labels ? JSON.stringify(labels) : '';
+    if (key === this.labelKey) return;
+    this.labelKey = key;
+    this.labels.forEach((l, i) => {
+      l.mesh.visible = !!labels;
+      if (!labels) return;
+      drawLabel(l.g, labels[i]);
+      l.tex.needsUpdate = true;
+    });
   }
 
   setTheme(t: Theme) {
@@ -195,9 +272,8 @@ export class Road implements Part {
   update() {
     const { sp } = this;
     const st = sp.state;
-    const speed = sp.speed;
     const d0 = sp.dNow - CAM_BACK - 4;
-    const d1 = sp.dNow + speed * (L + TAIL);
+    const d1 = sp.dNow + sp.far / 0.98;
     // Stripe phase from a nearby multiple, to keep the numbers small in float32.
     const period = 6 * STRIPE;
     const base = Math.floor(sp.dNow / period) * period;
@@ -211,23 +287,27 @@ export class Road implements Part {
       const k = i / (ROWS - 1);
       const d = d0 + (d1 - d0) * k * (0.45 + 0.55 * k);
       sp.atD(d, s);
-      sp.place(s, -HALF_W, 0, p);
+      // Where the ship glides there is no road: the rows fold into the center line.
+      const w = s.gp > 0.5 ? 0 : 1;
+      sp.place(s, -HALF_W * w, 0, p);
       pos.setXYZ(i * 2, p.x, p.y, p.z);
-      sp.place(s, HALF_W, 0, p);
+      sp.place(s, HALF_W * w, 0, p);
       pos.setXYZ(i * 2 + 1, p.x, p.y, p.z);
       uv.setXY(i * 2, 0, d - base);
       uv.setXY(i * 2 + 1, 1, d - base);
       for (let side = 0; side < 2; side++) {
-        const sign = side ? 1 : -1;
+        const sign = side ? w : -w;
         const [inner, top, outer] = stripPos[side];
         sp.place(s, sign * HALF_W, 0, p);
         inner.setXYZ(i * 2, p.x, p.y, p.z);
-        inner.setXYZ(i * 2 + 1, p.x, p.y + CURB_H, p.z);
-        top.setXYZ(i * 2, p.x, p.y + CURB_H, p.z);
-        sp.place(s, sign * (HALF_W + CURB_W), 0, p);
-        top.setXYZ(i * 2 + 1, p.x, p.y + CURB_H, p.z);
-        outer.setXYZ(i * 2, p.x, p.y + CURB_H, p.z);
-        outer.setXYZ(i * 2 + 1, p.x, p.y - SLAB, p.z);
+        sp.place(s, sign * HALF_W, CURB_H * w, p);
+        inner.setXYZ(i * 2 + 1, p.x, p.y, p.z);
+        top.setXYZ(i * 2, p.x, p.y, p.z);
+        sp.place(s, sign * (HALF_W + CURB_W), CURB_H * w, p);
+        top.setXYZ(i * 2 + 1, p.x, p.y, p.z);
+        outer.setXYZ(i * 2, p.x, p.y, p.z);
+        sp.place(s, sign * (HALF_W + CURB_W), -SLAB * w, p);
+        outer.setXYZ(i * 2 + 1, p.x, p.y, p.z);
       }
     }
     pos.needsUpdate = uv.needsUpdate = true;
@@ -262,8 +342,10 @@ export class Road implements Part {
 
     // Pads follow the road under the ship; the one below the ship glows and swells on a catch.
     sp.atD(sp.dNow, s);
+    const onRoad = s.gp < 0.5;
     for (let i = 0; i < 3; i++) {
       const pad = this.pads[i];
+      pad.visible = onRoad;
       const on = 1 - Math.min(1, Math.abs(i - 1 - st.px));
       sp.place(s, i - 1, 0.04, pad.position);
       sp.orient(s, pad.quaternion);
@@ -271,6 +353,19 @@ export class Road implements Part {
       const m = this.padMats[i];
       m.color.set(byLane ? t.lanes[i] : '#ffffff');
       m.emissive.copy(m.color).multiplyScalar(0.15 + on * (0.4 + st.pulse * 0.9));
+    }
+    if (this.labelKey) {
+      const s2 = this.s2;
+      sp.atD(sp.dNow, s2);
+      for (let i = 0; i < 3; i++) {
+        const l = this.labels[i];
+        const on = 1 - Math.min(1, Math.abs(i - 1 - st.px));
+        l.mesh.visible = onRoad;
+        sp.place(s2, i - 1, 0.035, l.mesh.position);
+        sp.orient(s2, l.mesh.quaternion);
+        l.mesh.scale.setScalar(1 + on * (0.06 + st.pulse * 0.14));
+        l.mat.opacity = 0.8 + on * 0.2;
+      }
     }
   }
 }

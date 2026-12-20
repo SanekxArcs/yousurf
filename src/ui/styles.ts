@@ -218,6 +218,13 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
 .row.stack { flex-direction: column; align-items: stretch; gap: 8px; }
 .row:last-child { border-bottom: 0; }
+.pfoot { padding: 10px 20px 14px; border-top: 1px solid var(--line); }
+.pfoot .legend { gap: 6px 14px; font-size: 12px; }
+/* Driven by a gamepad or the arrow keys: the chosen row is marked. */
+.panel.nav .row.sel, .panel.nav .bind.sel { box-shadow: -10px 0 0 -7px var(--hot); background: linear-gradient(90deg, rgba(255,255,255,.06), transparent 85%); }
+.panel.nav .bind.sel { border-radius: 6px; }
+.panel.nav .reset-keys.sel { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.panel.nav .key.slot { border-color: var(--hot); }
 .lbl { font-weight: 600; }
 .lbl small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; margin-top: 2px; }
 .seg { display: flex; background: rgba(255,255,255,.06); border-radius: 8px; padding: 3px; gap: 2px; }
@@ -233,6 +240,17 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .range output { width: 62px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .help .legend { flex-direction: column; gap: 8px; }
 .help .legend div { white-space: normal; }
+.binds { display: flex; flex-direction: column; gap: 4px; }
+.bind { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.bind .keys { display: flex; gap: 6px; }
+.key { min-width: 68px; height: 28px; padding: 0 10px; border-radius: 7px; background: rgba(255,255,255,.07); border: 1px solid var(--line);
+  color: var(--text); font-size: 12.5px; font-weight: 600; }
+.key:hover { background: rgba(255,255,255,.13); }
+.key.empty { color: var(--muted); font-weight: 400; }
+.key.wait { border-color: var(--hot); color: var(--hot); animation: keywait 1s ease-in-out infinite; }
+@keyframes keywait { 50% { opacity: .55; } }
+.reset-keys { align-self: flex-start; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
+.reset-keys:hover { color: var(--text); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

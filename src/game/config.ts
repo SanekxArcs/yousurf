@@ -69,6 +69,29 @@ export const CAM_BACK = 3.4; // camera distance behind the ship
 export const STRIPE = 1.6; // road stripe length
 export const TAIL = 1.4; // seconds of road drawn past the spawn point, fading into fog
 
+export type Action = 'left' | 'right' | 'lane1' | 'lane2' | 'lane3' | 'jump' | 'land' | 'pause';
+export type Binds = Record<Action, string[]>;
+export const ACTIONS: [Action, string][] = [
+  ['left', 'Move left'],
+  ['right', 'Move right'],
+  ['lane1', 'Lane 1'],
+  ['lane2', 'Lane 2'],
+  ['lane3', 'Lane 3'],
+  ['jump', 'Jump'],
+  ['land', 'Land'],
+  ['pause', 'Pause'],
+];
+export const DEFAULT_BINDS: Binds = {
+  left: ['ArrowLeft', 'KeyA'],
+  right: ['ArrowRight', 'KeyD'],
+  lane1: ['Digit1', 'Numpad1'],
+  lane2: ['Digit2', 'Numpad2'],
+  lane3: ['Digit3', 'Numpad3'],
+  jump: ['Space', 'ArrowUp'],
+  land: ['ArrowDown', 'KeyS'],
+  pause: ['KeyP'],
+};
+
 export interface Options {
   mode: string;
   air: boolean;
@@ -78,6 +101,8 @@ export interface Options {
   layouts: boolean;
   hills: 'off' | 'soft' | 'normal' | 'steep';
   turns: 'off' | 'soft' | 'normal' | 'strong';
+  /** Road events: glides over quiet parts, speed rushes, tunnels and rare corkscrews. */
+  events: boolean;
   colors: 'lane' | 'band';
   lights: 'off' | 'calm' | 'full';
   rings: boolean;
@@ -92,7 +117,16 @@ export interface Options {
   glow: string;
   quality: 'high' | 'low';
   hints: boolean;
+  /** Mouse steering: left or right of the ship picks the lane, above it flies. */
   mouse: boolean;
+  /** Key codes (KeyboardEvent.code) for each action, up to two each. */
+  binds: Binds;
+  /** Jump: hold to keep flying, or toggle (press to go up and stay, press again to land). */
+  jump: 'hold' | 'toggle';
+  /** Gamepad stick sensitivity, 1 (calm, snaps to lanes) to 10 (twitchy, fully analog). */
+  stick: number;
+  /** Stick steering: lanes = hold left or right for the outer lanes, let go for the middle; analog = free position. */
+  stickMode: 'lanes' | 'analog';
   rumble: boolean;
   offset: number; // seconds
 }
@@ -106,6 +140,7 @@ export const DEFAULTS: Options = {
   layouts: true,
   hills: 'normal',
   turns: 'normal',
+  events: true,
   colors: 'lane',
   lights: 'full',
   rings: true,
@@ -119,12 +154,18 @@ export const DEFAULTS: Options = {
   quality: 'high',
   hints: true,
   mouse: true,
+  binds: DEFAULT_BINDS,
+  jump: 'hold',
+  stick: 5,
+  stickMode: 'lanes',
   rumble: true,
   offset: 0,
 };
 
 /** Mode tuning after the player's options are applied. */
-export interface Cfg extends Mode {}
+export interface Cfg extends Mode {
+  events: boolean;
+}
 
 export function makeCfg(o: Options): Cfg {
   const m = MODES[o.mode] || MODES[OLD_MODES[o.mode]] || MODES.medium;
@@ -138,6 +179,7 @@ export function makeCfg(o: Options): Cfg {
     wave: m.wave * hills,
     turn: m.turn * turns,
     blocks: o.gates === 'on' ? true : o.gates === 'off' ? false : m.blocks,
+    events: o.events !== false,
   };
 }
 

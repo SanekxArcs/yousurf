@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { AIR_Y, ORB_Y, clamp } from '../game/config';
+import { AIR_Y, ORB_Y, clamp, damp, lerp } from '../game/config';
 import { easeOutBack, radialTexture } from './assets';
 import { fresh, type Part, type Space, col } from './space';
 import type { Theme } from './themes';
@@ -18,6 +18,8 @@ interface GemView {
   stem: THREE.Mesh;
   base: THREE.Mesh;
   shadow: THREE.Mesh;
+  /** Glide height it is drawn at: eases to the road's, so gems glide down when a landing is planned. */
+  lf: number;
 }
 
 export class Notes implements Part {
@@ -99,7 +101,7 @@ export class Notes implements Part {
     shadow.renderOrder = 1;
     group.add(gem, halo, stem, base, shadow);
     this.scene.add(group);
-    return { group, gem, halo, stem, base, shadow };
+    return { group, gem, halo, stem, base, shadow, lf: -1 };
   }
 
   private releaseGem(v: GemView) {
@@ -124,7 +126,7 @@ export class Notes implements Part {
     this.gatePool.push(g);
   }
 
-  update() {
+  update(dt = 0) {
     const { sp } = this;
     const st = sp.state;
     const now = st.now;
@@ -143,8 +145,11 @@ export class Notes implements Part {
         let v = this.gems.get(n.id);
         if (!v) {
           v = this.takeGem();
+          v.lf = -1;
           this.gems.set(n.id, v);
         }
+        v.lf = v.lf < 0 ? s.lf : lerp(v.lf, s.lf, damp(7, dt));
+        s.h += v.lf - s.lf;
         const y = ORB_Y + (n.air ? AIR_Y : 0);
         sp.place(s, n.lane - 1, 0, v.group.position);
         sp.orient(s, v.group.quaternion);
@@ -170,6 +175,7 @@ export class Notes implements Part {
           v.base.scale.setScalar(k);
         }
         v.shadow.scale.setScalar(k * (n.air ? 0.7 : 1.1));
+        v.shadow.visible = s.gp < 0.5;
       } else {
         let g = this.gates.get(n.id);
         if (!g) {

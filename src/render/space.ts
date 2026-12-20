@@ -46,6 +46,8 @@ export class Space {
   private U = new THREE.Vector3();
   private F = new THREE.Vector3();
   private m = new THREE.Matrix4();
+  private qr = new THREE.Quaternion();
+  private Z = new THREE.Vector3(0, 0, 1);
 
   constructor(readonly state: GameState) {}
 
@@ -61,10 +63,28 @@ export class Space {
     return this.state.track.atD(d, this.speed, out);
   }
 
-  /** Relative position of a point `lat` lanes to the right of the road center and `up` above it. */
+  /**
+   * Relative position of a point `lat` lanes to the right of the road center and `up` above it.
+   * In a corkscrew both turn with the road around its center line.
+   */
   place(s: Sample, lat: number, up: number, out: THREE.Vector3): THREE.Vector3 {
     const inv = 1 / Math.sqrt(1 + s.hd * s.hd);
+    if (s.rl) {
+      const c = Math.cos(s.rl);
+      const sn = Math.sin(s.rl);
+      const l = lat * c - up * sn;
+      up = lat * sn + up * c;
+      lat = l;
+    }
     return out.set(s.x + lat * inv - this.O.x, s.h + up - this.O.y, -s.d + lat * s.hd * inv - this.O.z);
+  }
+
+  /** The same sample on the ground: without the glide and the corkscrew, for scenery that stays put. */
+  ground(s: Sample): Sample {
+    s.h -= s.lf;
+    s.lf = 0;
+    s.rl = 0;
+    return s;
   }
 
   /**
@@ -78,7 +98,9 @@ export class Space {
     this.U.crossVectors(this.R, this.F).normalize();
     this.F.negate();
     this.m.makeBasis(this.R, this.U, this.F);
-    return q.setFromRotationMatrix(this.m);
+    q.setFromRotationMatrix(this.m);
+    if (s.rl) q.multiply(this.qr.setFromAxisAngle(this.Z, s.rl));
+    return q;
   }
 }
 

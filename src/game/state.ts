@@ -29,7 +29,9 @@ export interface Note {
   dead?: boolean;
 }
 
-export type GameEvent = 'hit' | 'miss' | 'crash' | 'hop' | 'beat' | 'milestone';
+export type GameEvent = 'hit' | 'miss' | 'crash' | 'hop' | 'beat' | 'milestone' | RoadEvent;
+/** Road events as the ship reaches them: takeoff and landing of a glide, a rush, a corkscrew, a tunnel. */
+export type RoadEvent = 'glide' | 'land' | 'rush' | 'cork' | 'tunnel';
 
 let nextId = 1;
 
@@ -51,6 +53,8 @@ export class GameState {
   py = 0;
   private holdUp = false;
   private jumpT = 0;
+  /** Toggle jump: up until the next press. */
+  private stayUp = false;
   mouseMode = false;
   /** Visualizer: the ship flies itself. */
   auto = false;
@@ -72,6 +76,12 @@ export class GameState {
   private streak = 0;
   private prevNote: Note | null = null;
   private lastBlockT = -1;
+  /** Gems along a glide's arc: when the last one was placed and its lane. */
+  private glideGemT = -1;
+  private glideLane = 1;
+  private glideCount = 0;
+  /** Road under the ship in the last frame, to notice events as they arrive. */
+  private was = { gp: 0, rs: 0, rl: 0, tn: 0 };
 
   score = 0;
   combo = 0;
@@ -99,6 +109,7 @@ export class GameState {
   onEvent: (type: GameEvent, note: Note | null) => void = () => {};
 
   private tmp = newSample();
+  private here = newSample();
 
   setOptions(o: Options) {
     this.opts = { ...o };
@@ -107,9 +118,9 @@ export class GameState {
     if (!o.mouse) this.keyInput();
     // No upper level: nothing to jump for, the ship stays on the road.
     if (!o.air) {
-      this.holdUp = false;
+      this.holdUp = this.stayUp = false;
       this.jumpT = 0;
-    }
+    } else if (o.jump !== 'toggle') this.stayUp = false;
   }
 
   mult() {
@@ -121,7 +132,7 @@ export class GameState {
     this.frames = [];
     this.frame = null;
     this.px = this.targetX = this.vx = this.py = 0;
-    this.holdUp = false;
+    this.holdUp = this.stayUp = false;
     this.jumpT = 0;
     this.keyInput();
     this.layout = 0;
@@ -133,6 +144,9 @@ export class GameState {
     this.streak = 0;
     this.prevNote = null;
     this.lastBlockT = -1;
+    this.glideGemT = -1;
+    this.glideCount = 0;
+    this.was = { gp: 0, rs: 0, rl: 0, tn: 0 };
     this.drop = this.pitch = this.pulse = this.shake = 0;
     this.lastNow = undefined;
     this.graceUntil = -1;
@@ -148,7 +162,7 @@ export class GameState {
     this.running = false;
     // Back on the middle lane and on the ground, so the title menu finds the ship where it expects it.
     this.px = this.targetX = this.vx = this.py = 0;
-    this.holdUp = false;
+    this.holdUp = this.stayUp = false;
     this.jumpT = 0;
   }
 
@@ -175,11 +189,15 @@ export class GameState {
     this.targetX = clamp(i - 1, -1, 1);
   }
 
-  /** Up pressed: jump. Held: keep flying. Only with the upper level on. */
+  /**
+   * Up pressed: jump. Held: keep flying. With the toggle jump a press goes up and stays there,
+   * the next press lands. Only with the upper level on. Doesn't touch steering, so it works with the mouse too.
+   */
   up(down: boolean) {
-    this.keyInput();
     if (!this.opts.air) return;
-    if (down && !this.holdUp) this.jumpT = JUMP_T;
+    if (this.opts.jump === 'toggle') {
+      if (down && !this.holdUp) this.stayUp = !this.stayUp;
+    } else if (down && !this.holdUp) this.jumpT = JUMP_T;
     this.holdUp = down;
   }
 
@@ -192,8 +210,7 @@ export class GameState {
 
   /** Down pressed: drop back to the road right away. */
   land() {
-    this.keyInput();
-    this.holdUp = false;
+    this.holdUp = this.stayUp = false;
     this.jumpT = 0;
   }
 
@@ -218,6 +235,15 @@ export class GameState {
   // ---- feed from the audio engine -----------------------------------------------
 
   addNote(n: Onset) {
+    const cfg = this.cfg;
+    const ev = this.track.front;
+    // A rush is fast: fewer gems, so every one can still be reached.
+    if (ev === 'rush' && this.prevNote && n.t - this.prevNote.t < Math.max(0.32, cfg.minGap)) return;
+    this.placeNote(n, ev === 'glide' || ev === 'rush');
+  }
+
+  /** `calm`: on the road only (no upper level, no barriers) and gentle lane changes. */
+  private placeNote(n: Onset, calm: boolean) {
     const cfg = this.cfg;
     if (!this.opts.layouts) this.layout = 0;
     else if (this.noteCount > 0 && this.noteCount % PHRASE === 0) {
@@ -252,6 +278,10 @@ export class GameState {
       else this.groundRun--;
       air = this.airMode;
     }
+    if (calm && air) {
+      this.airMode = air = false;
+      this.groundRun = cfg.airRest;
+    }
 
     // The band picks the lane, then it is pulled towards what the player can reach in time:
     // close notes stay in the lane, far lanes go through the middle one, and easier modes
@@ -261,6 +291,10 @@ export class GameState {
       const calm = gap >= cfg.holdBreak;
       if (gap < cfg.stepGap || (!calm && (this.streak < cfg.hold || (cfg.hold > 1 && air !== p.air)))) lane = p.lane;
       else if (Math.abs(lane - p.lane) > 1 && gap < cfg.farGap) lane = 1;
+      if (calm && lane !== p.lane) {
+        if (gap < 0.45) lane = p.lane;
+        else if (Math.abs(lane - p.lane) > 1) lane = 1;
+      }
     }
     this.streak = p && lane === p.lane ? this.streak + 1 : 1;
 
@@ -273,7 +307,7 @@ export class GameState {
     this.prevNote = note;
     this.lastNoteAt = performance.now() / 1000;
 
-    if (cfg.blocks && !air && n.strength > 2.4 && Math.random() < 0.35 && n.t - this.lastBlockT > 0.7) {
+    if (cfg.blocks && !calm && !air && n.strength > 2.4 && Math.random() < 0.35 && n.t - this.lastBlockT > 0.7) {
       const free = [0, 1, 2].filter(
         (l) => l !== lane && !this.notes.some((o) => o.kind === 'orb' && o.lane === l && Math.abs(o.t - n.t) < 0.35)
       );
@@ -289,6 +323,27 @@ export class GameState {
     this.frames.push(f);
     if (this.frames.length > 600) this.frames.splice(0, this.frames.length - 600);
     this.track.push(f, this.cfg);
+    const s = this.track.samples;
+    if (s[s.length - 1].gp > 0.5) this.glideGem(f.t);
+    else this.glideCount = 0;
+  }
+
+  /** Quiet parts have few notes: a glide gets a line of gems along its arc that drifts across the lanes. */
+  private glideGem(t: number) {
+    if (t - this.glideGemT < 0.3) return;
+    if (this.notes.some((o) => Math.abs(o.t - t) < 0.2)) return;
+    if (this.glideCount === 0) this.glideLane = this.prevNote ? this.prevNote.lane : 1;
+    else if (this.glideCount % 4 === 0) {
+      const l = this.glideLane;
+      this.glideLane = l === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1;
+    }
+    this.glideCount++;
+    this.glideGemT = t;
+    const lane = this.glideLane;
+    const c = this.opts.colors === 'band' ? 1 : lane;
+    const note: Note = { id: nextId++, t, lane, band: 1, c, kind: 'orb', air: false, strength: 1, state: 0 };
+    this.notes.push(note);
+    this.prevNote = note;
   }
 
   // ---- update ---------------------------------------------------------------------
@@ -300,9 +355,15 @@ export class GameState {
     this.px += (this.targetX - this.px) * damp(this.auto ? this.autoRate : 18, dt);
     this.vx = dt > 0 ? (this.px - prevX) / dt : 0;
 
+    // Road events as they reach the ship. A glide flies by itself: no jumping until it lands.
+    const here = this.track.at(now, this.cfg.speed, this.here);
+    const gliding = here.lf > 0.02 || here.gp > 0.5;
+    this.roadEvents(here);
+
     // Vertical: quick rise, a touch slower fall, so a jump reads as an arc.
     this.jumpT = Math.max(0, this.jumpT - dt);
-    const wantUp = this.auto ? this.autoUp : this.opts.air && (this.mouseMode ? this.mouseUp : this.holdUp || this.jumpT > 0);
+    const keyUp = this.opts.jump === 'toggle' ? this.stayUp : this.holdUp || this.jumpT > 0;
+    const wantUp = gliding ? false : this.auto ? this.autoUp : this.opts.air && (keyUp || (this.mouseMode && this.mouseUp));
     const ty = wantUp ? 1 : 0;
     this.py += (ty - this.py) * damp(this.auto ? 20 : ty > this.py ? 16 : 10, dt);
 
@@ -374,6 +435,27 @@ export class GameState {
 
     this.shake = Math.max(0, this.shake - dt);
     this.pulse = Math.max(0, this.pulse - dt * 3);
+  }
+
+  private roadEvents(s: { gp: number; rs: number; rl: number; tn: number }) {
+    const w = this.was;
+    if (this.running) {
+      if (s.gp > 0.5 && w.gp <= 0.5) this.onEvent('glide', null);
+      if (s.gp <= 0.5 && w.gp > 0.5) {
+        // Toggle jump: a landing starts on the road, not in the air.
+        this.stayUp = false;
+        this.shake = Math.max(this.shake, 0.3);
+        this.pulse = 1;
+        this.onEvent('land', null);
+      }
+      if (s.rs > 0.5 && w.rs <= 0.5) this.onEvent('rush', null);
+      if (s.rl !== 0 && w.rl === 0) this.onEvent('cork', null);
+      if (s.tn > 0.5 && w.tn <= 0.5) this.onEvent('tunnel', null);
+    }
+    w.gp = s.gp;
+    w.rs = s.rs;
+    w.rl = s.rl;
+    w.tn = s.tn;
   }
 
   private hit(n: Note) {

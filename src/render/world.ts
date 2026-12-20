@@ -13,8 +13,9 @@ import { GLOWS, PAINTS, makeEnvironment, radialTexture, shipGeometry } from './a
 import { Hud3D, type HudData } from './hud';
 import { Portal, type SongSign } from './portal';
 import { Fx } from './fx';
+import { RoadEvents } from './events';
 import { Notes } from './notes';
-import { Road } from './road';
+import { type PadLabel, Road } from './road';
 import { Scenery } from './scenery';
 import { Sky } from './sky';
 import { fresh, type Part, Space, col } from './space';
@@ -45,6 +46,7 @@ export class World {
   private fx: Fx;
   private hud: Hud3D;
   private portal: Portal;
+  private events: RoadEvents;
   private parts: Part[];
 
   private ship = new THREE.Group();
@@ -106,7 +108,8 @@ export class World {
     this.fx = new Fx(sp, this.scene);
     this.hud = new Hud3D(sp, this.scene);
     this.portal = new Portal(sp, this.scene);
-    this.parts = [this.road, this.scenery, this.notes, this.fx, this.hud, this.portal, this.sky];
+    this.events = new RoadEvents(sp, this.scene);
+    this.parts = [this.road, this.scenery, this.notes, this.fx, this.hud, this.portal, this.events, this.sky];
 
     // Ship: faceted metal lit by the sun; its exhausts and wing lights take the color of the last gem.
     this.engine = new THREE.Sprite(
@@ -171,6 +174,11 @@ export class World {
   }
 
   /** Score, combo and the rest for the plates beside the ship; `meter` is how many wing bars are lit (0..10). */
+  /** Button names on the lanes for the gamepad frets layout; null hides them. */
+  setPadLabels(labels: PadLabel[] | null) {
+    this.road.setLabels(labels);
+  }
+
   setHud(d: HudData, meter: number) {
     this.hud.set(d);
     this.meterLit = meter;
@@ -209,6 +217,13 @@ export class World {
     return this.sp.place(this.sp.atT(t, this.s1), lat, up, out);
   }
 
+  /** Like `at`, with the road's roll replaced by `rl`. */
+  private atRoll(t: number, rl: number, lat: number, up: number, out: THREE.Vector3): THREE.Vector3 {
+    const s = this.sp.atT(t, this.s1);
+    s.rl = rl;
+    return this.sp.place(s, lat, up, out);
+  }
+
   /** Moves `pos` to `target`, a point on the road at time t: at once along the road, eased by `k` across it. */
   private follow(pos: THREE.Vector3, target: THREE.Vector3, t: number, k: number) {
     const along = this.at(t + 0.05, 0, 0, this.v3).sub(this.at(t, 0, 0, this.v4)).normalize();
@@ -235,6 +250,7 @@ export class World {
 
   onBeat(n: Note) {
     this.scenery.onBeat(n);
+    this.events.onBeat(n);
     if (n.band === 0 && this.sp.lights) {
       this.sky.flash = Math.max(this.sky.flash, 0.6);
       this.sky.flashColor.set(this.theme.lanes[n.c]);
@@ -255,6 +271,21 @@ export class World {
     this.fx.spark(p, c, 20, 4);
   }
 
+  /** Back on the road after a glide: a burst under the ship and a flash in the sky. */
+  onLand() {
+    const st = this.state;
+    for (let i = 0; i < 3; i++) {
+      const p = this.at(st.now, i - 1, 0.1, this.v1);
+      const c = new THREE.Color(this.theme.lanes[i]);
+      this.fx.spark(p, c, 26, 4.5);
+      this.fx.shatter(p, c, 8, 0.9);
+    }
+    if (this.sp.lights) {
+      this.sky.flash = 1;
+      this.sky.flashColor.set(this.theme.lanes[st.glowC]);
+    }
+  }
+
   onHop(n: Note) {
     this.fx.spark(this.at(this.state.now, n.lane - 1, 0.5, this.v1), new THREE.Color('#ffffff'), 16, 3);
   }
@@ -273,7 +304,6 @@ export class World {
     if (!this.W) return;
     const { sp } = this;
     const st = this.state;
-    const speed = sp.speed;
     sp.time += dt;
     sp.lights = st.opts.lights === 'off' ? 0 : st.opts.lights === 'calm' ? 0.55 : 1;
 
@@ -281,17 +311,20 @@ export class World {
     const s0 = sp.atT(now, this.s0);
     sp.O.set(s0.x, s0.h, -s0.d);
     sp.dNow = s0.d;
-    sp.far = speed * (L + TAIL) * 0.98;
+    // The road reaches as far as the music is known; in a rush that is further.
+    sp.far = (sp.atT(now + L + TAIL, this.s1).d - s0.d) * 0.98;
+    const rush = s0.rs;
 
     // The camera rides the road behind the ship and looks ahead, so hills and bends feel physical.
     // It floats a little across the road and up and down, but along the road it keeps its place exactly:
     // easing that too made the ship and the pads under it jump whenever a frame came late.
     // Smoothed in absolute coordinates (JS numbers are float64), then made relative.
     const py = st.py;
-    const tCam = now - CAM_BACK / speed - CAM_TRAIL;
+    const tCam = sp.atD(sp.dNow - CAM_BACK, this.s1).t - CAM_TRAIL;
     const tLook = now + LOOK_AHEAD;
-    this.at(tCam, st.px * 0.35, 1.8 + py * AIR_Y * 0.75, this.v1).add(sp.O);
-    this.at(tLook, st.px * 0.2, 0.45 + py * AIR_Y * 0.7, this.v2).add(sp.O);
+    // In a corkscrew the camera keeps the ship's roll: the point it looks at is already turned further.
+    this.atRoll(tCam, s0.rl, st.px * 0.35, 1.8 + py * AIR_Y * 0.75, this.v1).add(sp.O);
+    this.atRoll(tLook, s0.rl, st.px * 0.2, 0.45 + py * AIR_Y * 0.7, this.v2).add(sp.O);
     if (this.camFresh) {
       this.camPos.copy(this.v1);
       this.camLook.copy(this.v2);
@@ -320,8 +353,14 @@ export class World {
       this.camera.position.x += (Math.random() - 0.5) * k;
       this.camera.position.y += (Math.random() - 0.5) * k;
     }
+    // In a corkscrew the camera turns with the road, so the world (and the sky) rolls over.
+    const sUp = sp.atT(now, this.s1);
+    if (sUp.rl) {
+      this.camera.up.set(-Math.sin(sUp.rl) / Math.sqrt(1 + sUp.hd * sUp.hd), Math.cos(sUp.rl), -Math.sin(sUp.rl) * sUp.hd / Math.sqrt(1 + sUp.hd * sUp.hd));
+      this.camera.up.lerp(this.v3.set(0, 1, 0), this.show).normalize();
+    } else this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.v2);
-    const fov = 62 + st.drop * 9;
+    const fov = 62 + st.drop * 9 + rush * 14;
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -330,7 +369,7 @@ export class World {
     for (const p of this.parts) p.update(dt, idle);
     this.updateShip(now, dt);
 
-    this.bloom.strength = 0.26 + st.drop * 0.16 + st.pulse * 0.05;
+    this.bloom.strength = 0.26 + st.drop * 0.16 + st.pulse * 0.05 + rush * 0.08;
     if (this.quality === 'high') this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   }

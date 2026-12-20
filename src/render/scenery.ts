@@ -54,6 +54,7 @@ export class Scenery implements Part {
   private towerMat: THREE.ShaderMaterial;
 
   private s = fresh();
+  private s2 = fresh();
   private dummy = new THREE.Object3D();
   private tmpColor = new THREE.Color();
   private rock = new THREE.Color();
@@ -378,8 +379,8 @@ export class Scenery implements Part {
     const g = t.ground;
 
     // The land sits well below the road and follows its height slowly, so hills still feel like hills.
-    const ahead = sp.atT(st.now + 2.5, this.s);
-    const targetY = Math.min(sp.O.y, ahead.h) - 12;
+    const ahead = sp.ground(sp.atT(st.now + 2.5, this.s));
+    const targetY = Math.min(sp.O.y - sp.atT(st.now, this.s2).lf, ahead.h) - 12;
     this.baseY = this.baseY === null ? targetY : lerp(this.baseY, targetY, damp(0.7, dt));
     const baseRel = this.baseY - sp.O.y;
     // The valley turns with the road, slowly: mountains must not jump when the road bends.
@@ -425,9 +426,10 @@ export class Scenery implements Part {
       const d = (first + i) * FRAME_GAP;
       // New arches grow in at the far end instead of popping up.
       const appear = clamp((sp.dNow + range - d) / 6, 0, 1);
-      frame.visible = show && appear > 0;
-      if (!frame.visible) continue;
       sp.atD(d, this.s);
+      // No arches over a glide, and the tunnel has its own rings.
+      frame.visible = show && appear > 0 && this.s.gp < 0.5 && this.s.tn < 0.3;
+      if (!frame.visible) continue;
       sp.place(this.s, 0, 0, frame.position);
       sp.orient(this.s, frame.quaternion);
       frame.rotateZ(Math.sin(this.twist + (first + i) * 0.45) * this.twistAmp);
@@ -470,7 +472,7 @@ export class Scenery implements Part {
       const dist = k * gap;
       // Everything rises (or grows) into place as the road reaches it.
       const rise = ease(clamp((sp.dNow + range - dist) / 7, 0, 1));
-      sp.atD(dist, this.s);
+      sp.ground(sp.atD(dist, this.s));
       const yaw = -Math.atan(this.s.hd);
       for (let side = 0; side < 2; side++) {
         const idx = i * 2 + side;

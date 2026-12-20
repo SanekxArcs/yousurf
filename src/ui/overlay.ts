@@ -4,12 +4,13 @@
  * DOM is built with createElement: YouTube enforces Trusted Types, so no innerHTML.
  */
 import { AudioEngine } from '../audio/engine';
-import { CAM_BACK, DEFAULTS, MODES, OLD_MODES, type Options, damp } from '../game/config';
+import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, damp } from '../game/config';
 import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
 import { GameState, type Note } from '../game/state';
 import { GLOWS, HULLS, PAINTS } from '../render/assets';
 import { THEMES, themeById, themeForSong, type Theme } from '../render/themes';
 import { World } from '../render/world';
+import type { PadLabel } from '../render/road';
 import { CSS } from './styles';
 
 type Song = { key: string; title: string; artist: string; art: string };
@@ -96,7 +97,26 @@ type Row = {
   min?: number;
   max?: number;
   step?: number;
+  /** Ranges: the slider's value for a setting, the setting for a slider value, and how to show it. */
+  toUi?: (v: number) => number;
+  fromUi?: (n: number) => number;
+  fmt?: (n: number) => string;
 };
+
+/** A readable name for a KeyboardEvent.code. */
+function keyName(code: string): string {
+  const names: Record<string, string> = {
+    ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', Backquote: '`', Minus: '-', Equal: '=',
+    Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', IntlBackslash: '\\', ShiftLeft: 'Shift',
+    ShiftRight: 'R Shift', CapsLock: 'Caps', Backspace: 'Bksp', Insert: 'Ins', Delete: 'Del', PageUp: 'PgUp', PageDown: 'PgDn',
+    NumpadAdd: 'Num +', NumpadSubtract: 'Num -', NumpadMultiply: 'Num *', NumpadDivide: 'Num /', NumpadDecimal: 'Num .',
+  };
+  if (names[code]) return names[code];
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^Numpad\d$/.test(code)) return `Num ${code.slice(6)}`;
+  return code;
+}
 
 export function mountYouSurf(opts: { rootId?: string } = {}) {
   if (window.__yousurf) return;
@@ -145,6 +165,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         },
         { key: 'hills', label: 'Hills', type: 'seg', options: [['off', 'Flat'], ['soft', 'Soft'], ['normal', 'Normal'], ['steep', 'Steep']] },
         { key: 'turns', label: 'Bends', help: 'How much the road swings left and right', type: 'seg', options: [['off', 'Straight'], ['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']] },
+        { key: 'events', label: 'Road events', help: 'Glides over quiet parts, speed rushes on drops, tunnels, rare corkscrews', type: 'toggle' },
         { key: 'rings', label: 'Arches over the road', type: 'toggle' },
         { key: 'lights', label: 'Light show', help: 'Light beams, arches and flashes on the beat', type: 'seg', options: [['off', 'Off'], ['calm', 'Calm'], ['full', 'Full']] },
         { key: 'eq', label: 'Equalizer on the horizon', type: 'toggle' },
@@ -157,7 +178,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         { key: 'colors', label: 'Gem colors', help: 'Per lane (keys 1 2 3) or by sound: bass, mids, highs', type: 'seg', options: [['lane', 'By lane'], ['band', 'By sound']] },
         { key: 'fx', label: 'Dive effects', help: 'Wider view on drops', type: 'toggle' },
         { key: 'shake', label: 'Screen shake', type: 'toggle' },
-        { key: 'hints', label: 'Hints', help: 'Level arrows and the controls line', type: 'toggle' },
+        { key: 'hints', label: 'Hints', help: 'Level arrows, the controls line and the buttons inside the pads', type: 'toggle' },
         { key: 'quality', label: 'Graphics', help: 'Low: softer picture without the glow pass, for slower computers', type: 'seg', options: [['high', 'High'], ['low', 'Low']] },
       ],
     },
@@ -165,9 +186,49 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       id: 'controls',
       label: 'Controls',
       rows: [
-        { key: 'mouse', label: 'Mouse control', help: 'Left or right of the ship: lane. Above it: fly', type: 'toggle' },
+        {
+          key: 'jump',
+          label: 'Jump',
+          help: () => (settings.jump === 'toggle' ? 'Toggle: press to go up and stay there, press again to land' : 'Hold: tap to hop, hold to keep flying'),
+          type: 'seg',
+          options: [['hold', 'Hold'], ['toggle', 'Toggle']],
+        },
+        {
+          key: 'stickMode',
+          label: 'Stick',
+          help: () =>
+            settings.stickMode === 'analog'
+              ? 'Analog: the ship follows the stick and stays where you leave it'
+              : 'Hold left for lane 1, right for lane 3, let go for the middle',
+          type: 'seg',
+          options: [['lanes', 'Hold for lanes'], ['analog', 'Analog']],
+        },
+        {
+          key: 'stick',
+          label: 'Stick sensitivity',
+          help: () =>
+            settings.stickMode === 'analog'
+              ? 'Lower: a bigger dead zone and the ship snaps to the lanes. Higher: fully analog'
+              : 'How far to push the stick before the ship changes lane. Higher: a lighter push',
+          type: 'range',
+          min: 1,
+          max: 10,
+          step: 1,
+        },
+        { key: 'mouse', label: 'Mouse control', help: 'Left or right of the ship: lane. Above it: fly. Keys and the gamepad work too', type: 'toggle' },
         { key: 'rumble', label: 'Gamepad rumble', help: 'Light buzz on catches, strong on crashes', type: 'toggle' },
-        { key: 'offset', label: 'Audio sync', help: 'Raise it if gems arrive after the beat', type: 'range', min: -300, max: 300, step: 5 },
+        {
+          key: 'offset',
+          label: 'Audio sync',
+          help: 'Raise it if gems arrive after the beat',
+          type: 'range',
+          min: -300,
+          max: 300,
+          step: 5,
+          toUi: (v) => Math.round(v * 1000),
+          fromUi: (n) => n / 1000,
+          fmt: (n) => `${n > 0 ? '+' : ''}${n} ms`,
+        },
       ],
     },
   ];
@@ -186,6 +247,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   // Settings sheet.
   const tabsEl = el('div', { class: 'tabs', role: 'tablist' });
   const panelBody = el('div', { class: 'pbody' });
+  const panelFoot = el('div', { class: 'pfoot' });
   const panel = el(
     'div',
     { class: 'panel', hidden: '' },
@@ -205,13 +267,55 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       el('button', { text: 'Done', onclick: () => togglePanel(false) })
     ),
     tabsEl,
-    panelBody
+    panelBody,
+    panelFoot
   );
 
   const gateMsg = el('p');
   const gateBtn = el('button', { class: 'go', text: 'Start', onclick: () => begin() });
   const gate = el('div', { class: 'gate', hidden: '' }, gateMsg, gateBtn);
   const toastEl = el('div', { class: 'toast', hidden: '', role: 'status' });
+
+  // Gamepad families: the face buttons have different names (and on Switch, letters in other places).
+  type Family = 'xbox' | 'ps' | 'switch';
+  /** Face buttons by position: left, top, right, bottom. */
+  const FACES: Record<Family, [string, string, string, string]> = {
+    xbox: ['X', 'Y', 'B', 'A'],
+    ps: ['□', '△', '○', '✕'],
+    switch: ['Y', 'X', 'A', 'B'],
+  };
+  /** The frets painted on the lanes: the left, top and right face buttons, in their usual colors. */
+  const FRET_LABELS: Record<Family, PadLabel[]> = {
+    xbox: [
+      { text: 'X', color: '#3d8bff' },
+      { text: 'Y', color: '#ffc531' },
+      { text: 'B', color: '#ff4d4d' },
+    ],
+    ps: [
+      { text: 'square', color: '#ff7ac8' },
+      { text: 'triangle', color: '#3ee0b5' },
+      { text: 'circle', color: '#ff5c5c' },
+    ],
+    switch: [
+      { text: 'Y', color: '#f2f2f8' },
+      { text: 'X', color: '#f2f2f8' },
+      { text: 'A', color: '#f2f2f8' },
+    ],
+  };
+  function padFamily(): Family {
+    const id = curPad?.id || '';
+    if (/xbox|045e/i.test(id)) return 'xbox';
+    if (/054c|playstation|dualshock|dualsense/i.test(id)) return 'ps';
+    if (/057e|nintendo|pro controller|joy-con/i.test(id)) return 'switch';
+    return 'xbox';
+  }
+  const faces = () => FACES[padFamily()];
+  /** What to paint inside the pads: the fret buttons with a gamepad, the lane keys with the keyboard. */
+  function fretLabels(): PadLabel[] | null {
+    if (watch || !settings.hints) return null;
+    if (lastDevice === 'pad' && curPad) return FRET_LABELS[padFamily()];
+    return (['lane1', 'lane2', 'lane3'] as Action[]).map((a) => ({ text: keyOf(a), color: '#f2f2f8' }));
+  }
 
   // Title menu: a console of rows. Up and down choose a row, left and right change it.
   /** Buttons for the values of one setting. */
@@ -534,6 +638,11 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!HULLS[settings.hull]) settings.hull = DEFAULTS.hull;
     if (!PAINTS[settings.paint]) settings.paint = DEFAULTS.paint;
     if (!GLOWS[settings.glow]) settings.glow = DEFAULTS.glow;
+    if (typeof settings.mouse !== 'boolean') settings.mouse = DEFAULTS.mouse;
+    if (settings.jump !== 'toggle') settings.jump = 'hold';
+    settings.stick = Math.max(1, Math.min(10, Math.round(Number(settings.stick)) || 5));
+    if (settings.stickMode !== 'analog') settings.stickMode = 'lanes';
+    settings.binds = { ...DEFAULT_BINDS, ...(settings.binds || {}) };
     // The visualizer takes the hardest setup whatever is saved, and gives it back afterwards.
     const eff: Options = watch ? { ...settings, mode: 'hard', speed: 'fast', density: 'many', air: true, gates: 'auto', hints: false } : settings;
     const base = MODES[eff.mode];
@@ -582,26 +691,69 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     applySettings();
   });
 
-  const KEYS_HELP: Legend = [
-    [['←', '→'], 'Move between lanes (also A and D)'],
-    [['1', '2', '3'], 'Jump straight to a lane'],
-    [['Space'], 'Jump, hold to fly (also W and ↑)'],
-    [['S'], 'Land (also ↓)'],
-    [['P'], 'Pause'],
+  /** Keys that can't be changed. */
+  const KEYS_FIXED: Legend = [
     [['[', ']'], 'Audio sync'],
     [['O'], 'Settings'],
     [['F'], 'Full screen'],
     [['Esc'], 'Close'],
   ];
-  const PAD_HELP: Legend = [
-    [['Stick'], 'Move between lanes (also D-pad)'],
-    [['A'], 'Jump, hold to fly (also RT)'],
-    [['B'], 'Land'],
-    [['Y'], 'Pause'],
-    [['LB', 'RB'], 'Audio sync'],
-    [['Start'], 'Settings'],
-    [['Back'], 'Close'],
-  ];
+  const RESERVED: Record<string, string> = {
+    Escape: 'Esc closes menus and the game',
+    Tab: 'Tab moves between buttons',
+    Enter: 'Enter selects in menus',
+    NumpadEnter: 'Enter selects in menus',
+    KeyO: 'O opens the settings',
+    KeyF: 'F switches full screen',
+    BracketLeft: '[ and ] are the audio sync',
+    BracketRight: '[ and ] are the audio sync',
+  };
+  /** The binding being changed in the settings: the next key press goes there. */
+  let capture: { action: Action; slot: number } | null = null;
+  function setBinds(b: Binds) {
+    capture = null;
+    setSetting('binds', b);
+  }
+  /** Puts a key on one slot of an action (null clears it); the key leaves any other action that had it. */
+  function setBind(action: Action, slot: number, code: string | null) {
+    const b = {} as Binds;
+    for (const [a] of ACTIONS) b[a] = (settings.binds[a] || []).filter((c) => c !== code);
+    const list = [...b[action]];
+    if (code) list[slot] = code;
+    else list.splice(slot, 1);
+    b[action] = list.filter(Boolean).slice(0, 2);
+    setBinds(b);
+  }
+  const actionOf = (code: string) => ACTIONS.find(([a]) => settings.binds[a]?.includes(code))?.[0];
+  /** First key of an action, as shown in hints. */
+  const keyOf = (a: Action) => (settings.binds[a]?.[0] ? keyName(settings.binds[a][0]) : '');
+  const jumpText = () => (settings.jump === 'toggle' ? 'Jump up, again to land' : 'Jump, hold to fly');
+  /** The controls line in play, for the keyboard: steps and lanes both work. */
+  function keyLegend(): Legend {
+    const items: Legend = [
+      [[keyOf('left'), keyOf('right')], 'Move'],
+      [[keyOf('lane1'), keyOf('lane2'), keyOf('lane3')], 'Lane'],
+      [[keyOf('jump')], jumpText()],
+      [[keyOf('pause')], 'Pause'],
+    ];
+    return items.filter(([keys]) => keys.every(Boolean));
+  }
+  const stickText = () =>
+    settings.stickMode === 'analog' ? 'Move between lanes' : 'Hold left or right for lanes 1 and 3, let go for the middle';
+  /** One gamepad layout: the face buttons are guitar frets, and the stick and D-pad steer as well. */
+  const padHelp = (): Legend => {
+    const [l, t, r, b] = faces();
+    return [
+      [[l, t, r], 'Lanes 1, 2 and 3, like guitar frets'],
+      [['Stick'], stickText()],
+      [['D-pad ← →'], 'One lane left or right'],
+      [[b], `${jumpText()} (also RT)`],
+      [['D-pad ↓'], 'Land'],
+      [['Start'], 'Pause (settings are in the pause menu)'],
+      [['LB', 'RB'], 'Audio sync'],
+      [['Back'], 'Close'],
+    ];
+  };
 
   function renderPanel() {
     tabsEl.replaceChildren(
@@ -613,6 +765,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
           text: t.label,
           onclick: () => {
             tab = t.id;
+            navSel = 0;
             panelBody.scrollTop = 0;
             renderPanel();
           },
@@ -621,14 +774,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     );
     const scrollTop = panelBody.scrollTop;
     const rows: Node[] = [];
+    navItems = [];
     for (const item of TABS.find((t) => t.id === tab)!.rows) {
       const help = typeof item.help === 'function' ? item.help() : item.help;
       const lbl = el('div', { class: 'lbl' }, item.label, ...(help ? [el('small', { text: help })] : []));
       const v = settings[item.key];
       if (item.type === 'toggle') {
         const sw = el('button', { class: `switch${v ? ' on' : ''}`, role: 'switch', 'aria-checked': String(!!v), 'aria-label': item.label });
-        sw.addEventListener('click', () => setSetting(item.key, !settings[item.key] as never));
-        rows.push(el('div', { class: 'row' }, lbl, sw));
+        const flip = () => setSetting(item.key, !settings[item.key] as never);
+        sw.addEventListener('click', flip);
+        const row = el('div', { class: 'row' }, lbl, sw);
+        rows.push(row);
+        navItems.push({ el: row, move: flip, press: flip });
       } else if (item.type === 'seg') {
         const seg = el(
           'div',
@@ -639,39 +796,154 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
             return b;
           })
         );
-        rows.push(el('div', { class: 'row stack' }, lbl, seg));
+        const row = el('div', { class: 'row stack' }, lbl, seg);
+        rows.push(row);
+        const vals = item.options!.map(([val]) => val);
+        const at = () => Math.max(0, vals.indexOf(String(settings[item.key])));
+        navItems.push({
+          el: row,
+          move: (d) => {
+            const j = Math.max(0, Math.min(vals.length - 1, at() + d));
+            if (j !== at()) setSetting(item.key, vals[j] as never);
+          },
+          press: () => setSetting(item.key, vals[(at() + 1) % vals.length] as never),
+        });
       } else {
-        const ms = Math.round((v as number) * 1000);
-        const out = el('output', { text: `${ms > 0 ? '+' : ''}${ms} ms` });
-        const input = el('input', { type: 'range', min: item.min!, max: item.max!, step: item.step!, value: ms, 'aria-label': item.label });
+        const toUi = item.toUi || ((x: number) => x);
+        const fromUi = item.fromUi || ((x: number) => x);
+        const fmt = item.fmt || String;
+        const n0 = toUi(v as number);
+        const out = el('output', { text: fmt(n0) });
+        const input = el('input', { type: 'range', min: item.min!, max: item.max!, step: item.step!, value: n0, 'aria-label': item.label });
         input.addEventListener('input', () => {
           const n = Number(input.value);
-          out.textContent = `${n > 0 ? '+' : ''}${n} ms`;
-          settings.offset = n / 1000;
+          out.textContent = fmt(n);
+          (settings[item.key] as number) = fromUi(n);
           state.offset = settings.offset;
         });
         input.addEventListener('change', () => save({ settings }));
-        rows.push(el('div', { class: 'row stack' }, lbl, el('div', { class: 'range' }, input, out)));
+        const row = el('div', { class: 'row stack' }, lbl, el('div', { class: 'range' }, input, out));
+        rows.push(row);
+        navItems.push({
+          el: row,
+          move: (d) => {
+            const n = Math.max(item.min!, Math.min(item.max!, toUi(settings[item.key] as number) + d * item.step!));
+            setSetting(item.key, fromUi(n) as never);
+          },
+        });
       }
     }
     if (tab === 'controls') {
       const name = padName();
+      const resetKeys = el('button', { class: 'reset-keys', text: 'Reset keys', onclick: () => setBinds({ ...DEFAULT_BINDS }) });
       rows.push(
-        el('div', { class: 'row stack help' }, el('div', { class: 'lbl', text: 'Keyboard' }), legend(flying(KEYS_HELP))),
+        el(
+          'div',
+          { class: 'row stack' },
+          el(
+            'div',
+            { class: 'lbl' },
+            'Keys',
+            el('small', { text: 'Click a key, then press the new one. Esc cancels, Backspace clears. Each action takes up to two keys.' })
+          ),
+          el(
+            'div',
+            { class: 'binds' },
+            ...ACTIONS.map(([action, label]) => {
+              const list = settings.binds[action] || [];
+              const slots = [0, 1].map((slot) => {
+                const waiting = capture?.action === action && capture.slot === slot;
+                const code = list[slot];
+                const b = el('button', {
+                  class: `key${waiting ? ' wait' : code ? '' : ' empty'}`,
+                  'aria-label': `${label}, key ${slot + 1}: ${code ? keyName(code) : 'none'}`,
+                  text: waiting ? 'Press a key' : code ? keyName(code) : '+',
+                });
+                b.addEventListener('click', () => {
+                  capture = waiting ? null : { action, slot };
+                  renderPanel();
+                });
+                return b;
+              });
+              const row = el('div', { class: 'bind' }, el('span', { text: label }), el('div', { class: 'keys' }, ...slots));
+              navItems.push({
+                el: row,
+                move: (d) => {
+                  navSlot = Math.max(0, Math.min(1, navSlot + d));
+                  markNav();
+                },
+                press: () => slots[navSlot].click(),
+              });
+              return row;
+            })
+          ),
+          resetKeys
+        ),
+        el('div', { class: 'row stack help' }, el('div', { class: 'lbl', text: 'Other keys' }), legend(KEYS_FIXED)),
         el(
           'div',
           { class: 'row stack help' },
           el('div', { class: 'lbl' }, 'Gamepad', el('small', { text: name ? `Connected: ${name}` : 'Press any button on your gamepad to connect it.' })),
-          legend(flying(PAD_HELP))
+          legend(flying(padHelp()))
         )
       );
+      navItems.push({ el: resetKeys, press: () => resetKeys.click() });
     }
     panelBody.replaceChildren(...rows);
     panelBody.scrollTop = scrollTop;
+    navSel = Math.max(0, Math.min(navItems.length - 1, navSel));
+    markNav();
   }
+
+  // The sheet from a gamepad or the arrow keys: up and down choose a row, left and right change it,
+  // A / Enter toggles or picks the next value, LB / RB switch tabs.
+  type NavItem = { el: HTMLElement; move?: (d: number) => void; press?: () => void };
+  let navItems: NavItem[] = [];
+  let navSel = 0;
+  /** Which of the two key slots is chosen on a key binding row. */
+  let navSlot = 0;
+  /** The highlight shows once the sheet is driven by a gamepad or keys, and hides when the mouse moves over it. */
+  let navOn = false;
+  function markNav() {
+    panel.classList.toggle('nav', navOn);
+    navItems.forEach((it, i) => {
+      it.el.classList.toggle('sel', i === navSel);
+      it.el.querySelectorAll('.key').forEach((k, j) => k.classList.toggle('slot', i === navSel && j === navSlot));
+    });
+    if (navOn) navItems[navSel]?.el.scrollIntoView({ block: 'nearest' });
+  }
+  function panelNav(d: number) {
+    navOn = true;
+    if (navItems.length) navSel = Math.max(0, Math.min(navItems.length - 1, navSel + d));
+    markNav();
+  }
+  function panelMove(d: number) {
+    navOn = true;
+    navItems[navSel]?.move?.(d);
+    markNav();
+  }
+  function panelPress() {
+    navOn = true;
+    navItems[navSel]?.press?.();
+    markNav();
+  }
+  function switchTab(d: number) {
+    const i = TABS.findIndex((t) => t.id === tab);
+    tab = TABS[(i + d + TABS.length) % TABS.length].id;
+    navSel = 0;
+    navOn = true;
+    panelBody.scrollTop = 0;
+    renderPanel();
+  }
+  panel.addEventListener('pointermove', () => {
+    if (!navOn) return;
+    navOn = false;
+    markNav();
+  });
 
   function togglePanel(show: boolean = !!panel.hidden) {
     panel.hidden = !show;
+    capture = null;
     gearBtn.classList.toggle('on', show);
     if (show) renderPanel();
   }
@@ -694,28 +966,33 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     }
   }
 
-  const KEY_LEGEND: Legend = [
-    [['←', '→'], 'Move'],
-    [['1', '2', '3'], 'Lane'],
-    [['Space'], 'Jump, hold to fly'],
-    [['P'], 'Pause'],
-  ];
-  const PAD_LEGEND: Legend = [
-    [['Stick'], 'Move'],
-    [['A'], 'Jump, hold to fly'],
-    [['B'], 'Land'],
-    [['Y'], 'Pause'],
-  ];
   /** Without the upper level there is no jumping, so its keys are not listed. */
-  const flying = (items: Legend): Legend => (state.opts.air ? items : items.filter(([, text]) => !/^(Jump, hold|Land)/.test(text)));
+  const flying = (items: Legend): Legend => (state.opts.air ? items : items.filter(([, text]) => !/^(Jump|Land)/.test(text)));
 
   /** Key hints everywhere follow the device used last, so an idle gamepad doesn't hide the keyboard hints. */
   let lastDevice: 'keys' | 'pad' = 'keys';
   function updateLegends() {
     const usesPad = lastDevice === 'pad' && !!activePad();
-    onChange('device', `${usesPad ? 'pad' : 'keys'}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''}`, () => {
+    onChange('frets', (world ? 'w' : '') + JSON.stringify(fretLabels()), () => world?.setPadLabels(fretLabels()));
+    const ctl = JSON.stringify([settings.binds, settings.jump, settings.stickMode, padFamily()]);
+    onChange('device', `${usesPad ? 'pad' : 'keys'}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''} ${ctl}`, () => {
+      const pauseKey = usesPad ? 'Start' : keyOf('pause') || 'Esc';
+      const [l, t, r, b] = faces();
+      const padLegend: Legend = [
+        [[l, t, r], 'Lane'],
+        [['Stick'], 'Move'],
+        [[b], jumpText()],
+        [['Start'], 'Pause'],
+      ];
       hudLegend.replaceChildren(
-        legend(watch ? [[[], 'Visualizer: the ship flies itself'], [[usesPad ? 'Y' : 'P'], 'Pause and menu']] : flying(usesPad ? PAD_LEGEND : KEY_LEGEND))
+        legend(watch ? [[[], 'Visualizer: the ship flies itself'], [[pauseKey], 'Pause and menu']] : flying(usesPad ? padLegend : keyLegend()))
+      );
+      panelFoot.replaceChildren(
+        legend(
+          usesPad
+            ? [[['LB', 'RB'], 'Tabs'], [['D-pad'], 'Choose, change'], [['A'], 'Select'], [['B'], 'Done']]
+            : [[['↑', '↓'], 'Choose'], [['←', '→'], 'Change'], [['Enter'], 'Select'], [['Esc'], 'Done']]
+        )
       );
       goKey.textContent = usesPad ? 'A' : 'Enter';
       watchKey.textContent = usesPad ? 'X' : 'V';
@@ -729,7 +1006,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       pauseLegend.replaceChildren(
         legend(
           usesPad
-            ? [[['D-pad'], 'Choose'], [['A'], 'Select'], [['Y'], 'Resume']]
+            ? [[['D-pad'], 'Choose'], [['A'], 'Select'], [['Start'], 'Resume']]
             : [[['↑', '↓', '←', '→'], 'Choose'], [['Enter'], 'Select'], [['Esc'], 'Resume']]
         )
       );
@@ -859,6 +1136,20 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         popup('Hop', s.x, s.y - s.ppl * 0.6, '#ffffff');
         break;
       }
+      case 'land':
+        world.onLand();
+        rumble('land');
+        break;
+      case 'glide':
+      case 'rush':
+      case 'cork':
+      case 'tunnel': {
+        const r = canvas.getBoundingClientRect();
+        const text = { glide: 'Glide', rush: 'Rush', cork: 'Corkscrew', tunnel: 'Tunnel' }[type];
+        popup(text, r.width / 2, r.height * 0.22, '#ffffff', true);
+        if (type === 'rush') rumble('milestone');
+        break;
+      }
     }
   };
 
@@ -914,7 +1205,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   // ---- gamepad ------------------------------------------------------------------
 
-  const pad = { prev: {} as Record<string, boolean>, stick: false, index: -1, quietUntil: 0 };
+  const pad = { prev: {} as Record<string, boolean>, held: {} as Record<string, number>, stick: false, zone: 0, index: -1, quietUntil: 0 };
   /** The gamepad in use this frame. */
   let curPad: PadData | null = null;
   /** Whether it was read through the page's world (see padbridge.ts). */
@@ -962,6 +1253,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (gp && gp.index !== pad.index) {
       pad.index = gp.index;
       pad.prev = {};
+      pad.zone = 0;
     }
     if (!!gp === had) return;
     if (!gp) pad.index = -1;
@@ -988,6 +1280,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     };
     const ax = gp.axes[0] || 0;
     const ay = gp.axes[1] || 0;
+    // Stick sensitivity 0..1: low means a big dead zone, a soft curve and the ship snapping to lanes.
+    const sens = (Math.max(1, Math.min(10, settings.stick)) - 1) / 9;
     if (Math.abs(ax) > 0.5 || Math.abs(ay) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
     const navUp = down('navUp', pressed(12) || ay < -0.6);
     const navDown = down('navDown', pressed(13) || ay > 0.6);
@@ -996,7 +1290,40 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const start = down('start', pressed(9));
     const back = down('back', pressed(8));
 
+    // Held: fires once, then repeats after a short wait (for long lists and sliders).
+    const repeat = (name: string, isDown: boolean) => {
+      const now = performance.now();
+      if (!isDown) {
+        delete pad.held[name];
+        return false;
+      }
+      const t = pad.held[name];
+      if (t === undefined || now >= t) {
+        pad.held[name] = now + (t === undefined ? 380 : 70);
+        return true;
+      }
+      return false;
+    };
+
     if (!panel.hidden) {
+      // Waiting for a key to bind: that needs the keyboard, B cancels.
+      if (capture) {
+        if (b || back) {
+          capture = null;
+          renderPanel();
+        }
+        return;
+      }
+      if (repeat('pUp', pressed(12) || ay < -0.6)) panelNav(-1);
+      if (repeat('pDown', pressed(13) || ay > 0.6)) panelNav(1);
+      if (repeat('pLeft', pressed(14) || ax < -0.6)) panelMove(-1);
+      if (repeat('pRight', pressed(15) || ax > 0.6)) panelMove(1);
+      if (a) {
+        pad.prev.up = true; // the same press must not also jump
+        panelPress();
+      }
+      if (down('lb', pressed(4))) switchTab(-1);
+      if (down('rb', pressed(5))) switchTab(1);
       if (start || b) togglePanel(false);
       if (back) closeGame();
       return;
@@ -1030,35 +1357,56 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         pauseEnter();
       }
       if (down('y', pressed(3)) || b) setPaused(false);
-      if (start) togglePanel();
+      if (start) setPaused(false);
       return;
     }
-    if (down('y', pressed(3))) setPaused(true);
+    // Guitar Hero style: the left, top and right face buttons are the frets for lanes 1, 2 and 3.
+    // The stick and D-pad steer at the same time, so either style works mid-song.
+    if (down('x', pressed(2))) state.lane(0);
+    if (down('y', pressed(3))) state.lane(1);
+    if (b) state.lane(2);
+    if (start) setPaused(true);
     if (down('left', pressed(14))) state.move(-1);
     if (down('right', pressed(15))) state.move(1);
-    if (Math.abs(ax) > 0.25) {
-      state.analog(ax);
+    if (settings.stickMode !== 'analog') {
+      // Held left: lane 1, held right: lane 3, at rest: the middle. Only a change of zone moves the ship,
+      // so the D-pad and the fret buttons still work while the stick rests. A small gap keeps the edge from flickering.
+      const enter = 0.62 - sens * 0.4;
+      const leave = enter - 0.12;
+      let z = pad.zone;
+      if (ax < -enter) z = -1;
+      else if (ax > enter) z = 1;
+      else if (Math.abs(ax) < leave) z = 0;
+      if (z !== pad.zone) {
+        pad.zone = z;
+        state.lane(z + 1);
+      }
+    } else if (Math.abs(ax) > 0.42 - sens * 0.3) {
+      const dz = 0.42 - sens * 0.3;
+      const x = Math.sign(ax) * Math.min(1, Math.pow((Math.abs(ax) - dz) / (1 - dz), 2.2 - sens * 1.3) * (1 + sens * 0.5));
+      const snapped = Math.round(x);
+      state.analog((snapped + (x - snapped) * (0.25 + sens * 0.75)) / 1.2);
       pad.stick = true;
     } else if (pad.stick) {
       pad.stick = false;
       state.analog(null);
     }
-    const up = pressed(0) || pressed(7) || pressed(12) || ay < -0.6;
+    const up = pressed(0) || pressed(7) || pressed(12) || ay < -(0.85 - sens * 0.35);
     if (up !== !!pad.prev.up) state.up(up);
     pad.prev.up = up;
-    if (b || navDown) state.land();
-    if (start) togglePanel();
+    if (navDown) state.land();
     if (back) closeGame();
     if (down('lb', pressed(4))) nudgeOffset(-0.01);
     if (down('rb', pressed(5))) nudgeOffset(0.01);
   }
 
-  function rumble(kind: 'hit' | 'milestone' | 'crash') {
+  function rumble(kind: 'hit' | 'milestone' | 'crash' | 'land') {
     if (watch || !settings.rumble || !curPad) return;
     const fx: RumbleFx = {
       hit: { duration: 35, weakMagnitude: 0.3, strongMagnitude: 0 },
       milestone: { duration: 120, weakMagnitude: 0.5, strongMagnitude: 0.3 },
       crash: { duration: 200, weakMagnitude: 0.4, strongMagnitude: 0.9 },
+      land: { duration: 160, weakMagnitude: 0.6, strongMagnitude: 0.6 },
     }[kind];
     if (padViaPage) document.dispatchEvent(new CustomEvent(PAD_RUMBLE, { detail: JSON.stringify({ index: curPad.index, fx }) }));
     else playRumble(curPad.index, fx);
@@ -1088,6 +1436,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     }
     applySettings();
     pad.prev = {};
+    pad.zone = 0;
     // A pad that is already there when the game opens is not news.
     pad.quietUntil = performance.now() + 1200;
     lastTs = 0;
@@ -1467,10 +1816,24 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
-      lastDevice = 'keys';
+      if (!isOpen) return;
       // e.code, so it works on any keyboard layout.
       const k = e.code;
+      // Changing a key in the settings: this press is the new key.
+      if (capture && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const c = capture;
+        if (k === 'Escape') {
+          capture = null;
+          renderPanel();
+        } else if (k === 'Backspace' || k === 'Delete') setBind(c.action, c.slot, null);
+        else if (RESERVED[k]) toast(RESERVED[k], 2000);
+        else setBind(c.action, c.slot, k);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      lastDevice = 'keys';
       // Let a focused slider in the settings use its own arrow keys.
       const target = e.composedPath()[0] as HTMLElement | undefined;
       if (target && target.tagName === 'INPUT' && k.startsWith('Arrow')) return;
@@ -1483,6 +1846,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       const downKey = k === 'ArrowDown' || k === 'KeyS';
       const leftKey = k === 'ArrowLeft' || k === 'KeyA';
       const rightKey = k === 'ArrowRight' || k === 'KeyD';
+      const act = actionOf(k);
       let handled = true;
       if (k === 'Escape') {
         if (!panel.hidden) togglePanel(false);
@@ -1490,7 +1854,14 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         else closeGame();
       } else if (k === 'KeyO') togglePanel();
       else if (k === 'KeyF') toggleFull();
-      else if (!title.hidden) {
+      else if (!panel.hidden) {
+        if (upKey) panelNav(-1);
+        else if (downKey) panelNav(1);
+        else if (leftKey) panelMove(-1);
+        else if (rightKey) panelMove(1);
+        else if (enter) panelPress();
+        else handled = false;
+      } else if (!title.hidden) {
         if (enter) titleEnter();
         else if (k === 'KeyV') startRun(true);
         else if (upKey) selectTitle(titleSel - 1);
@@ -1502,19 +1873,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         if (enter && !gate.hidden) gateBtn.click();
         else handled = false;
       } else if (paused) {
-        if (k === 'KeyP') setPaused(false);
+        if (act === 'pause') setPaused(false);
         else if (upKey) selectPause(pauseSel - 1);
         else if (downKey) selectPause(pauseSel + 1);
         else if (leftKey) pauseMove(-1);
         else if (rightKey) pauseMove(1);
         else if (enter) pauseEnter();
         else handled = false;
-      } else if (k === 'KeyP') setPaused(true);
-      else if (leftKey) state.move(-1);
-      else if (rightKey) state.move(1);
-      else if (/^(Digit|Numpad)[123]$/.test(k)) state.lane(Number(k.slice(-1)) - 1);
-      else if (upKey || k === 'Space') !e.repeat && state.up(true);
-      else if (downKey) state.land();
+      } else if (act === 'pause') setPaused(true);
+      else if (act === 'left' || act === 'right') state.move(act === 'left' ? -1 : 1);
+      else if (act === 'lane1' || act === 'lane2' || act === 'lane3') state.lane(Number(act.slice(-1)) - 1);
+      else if (act === 'jump') !e.repeat && state.up(true);
+      else if (act === 'land') state.land();
       else if (k === 'BracketLeft') nudgeOffset(-0.01);
       else if (k === 'BracketRight') nudgeOffset(0.01);
       else handled = false;
@@ -1535,7 +1905,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         return;
       }
       const k = e.code;
-      if (state.running && (k === 'ArrowUp' || k === 'KeyW' || k === 'Space')) {
+      if (state.running && actionOf(k) === 'jump') {
         state.up(false);
         e.preventDefault();
         e.stopImmediatePropagation();

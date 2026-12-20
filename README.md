@@ -31,6 +31,10 @@ Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org
 
 No corner HUD: score and combo ride on two plates beside the ship, and the light bars on the wings fill towards the next multiplier.
 
+![X, Y and B inside the pads](docs/screenshots/frets.jpg)
+
+Guitar Hero style frets: the button that picks each lane sits inside its pad.
+
 ## Install
 
 ```sh
@@ -46,6 +50,13 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 
 - **Three lanes, two levels.** Move between lanes or jump straight to one with `1` `2` `3`, Guitar Hero style. Floating gems sit on an upper level: tap to hop, hold to fly.
 - **The road follows the music.** Louder-than-usual parts dive, calm parts climb, hills and bends grow with the energy. The sun and sky swing as you turn.
+- **Road events** that follow the song:
+  - **Glide**: when the music goes quiet, the road ramps up and ends, and the ship flies an arc by itself over a line of gems. It lands when the music comes back, with a burst of sparks.
+  - **Rush**: a loud drop speeds the road up for a few seconds, with light streaks and a wider view. Gems come less often, so each one stays reachable.
+  - **Tunnel**: a steady groove runs through a tunnel of rings lit by the bass.
+  - **Corkscrew**: rarely, on a build-up, the road twists a full turn to the left or right and the world rolls over.
+
+  The game hears the song 3 s ahead, so the road knows where a quiet part ends before you get there. Road events can be turned off in the World settings.
 - **Gems**: faceted 3D crystals with an orbiting ring, a different cut per lane. Catching one shatters it into shards and sparks.
 - **Worlds**, solid low-poly and lit by a sun, planet or moon: Sunset (red mesas and rock spires), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
 - **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, jumps between lanes and adds barriers to dodge or jump over.
@@ -53,22 +64,28 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 - **Your ship**: three hulls (Dart, Manta, Needle), six paints and the color of its lights (fixed, or the color of the last gem). The camera circles the ship in the menu so you see each change.
 - **Light show**: arches you fly through, painted in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer on the horizon.
 - **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!". Best score per song is saved.
+- **Play styles mix freely**: step with the arrows or jump straight to a lane with 1 2 3, Guitar Hero style, and switch any time mid-song. On a gamepad X, Y and B are the frets for lanes 1, 2 and 3 while the stick and D-pad steer too. Each pad on the road shows its key or button (the shapes on a PlayStation controller, the letters on a Switch Pro). Every key can be changed.
+- **Jump: Hold or Toggle**. Hold: tap to hop, hold to fly. Toggle: press once to go up and stay there, press again to land.
+- **Stick: hold for lanes** (default): hold the stick left for lane 1, right for lane 3, let go and the ship returns to the middle. Analog mode instead follows the stick freely. A sensitivity slider (1 to 10) sets how far you have to push.
 - **Gamepad** support with rumble.
 
 ## Controls
 
 | Action | Keyboard / mouse | Gamepad |
 | --- | --- | --- |
-| Change lane | `←` `→` or `A` `D`, mouse left/right | Left stick or D-pad |
-| Jump to a lane | `1` `2` `3` | |
-| Jump (tap), fly (hold) | `↑`, `W` or `Space`, mouse above the ship | A, RT, D-pad ↑ or stick ↑ |
-| Land | `↓` or `S` | B, D-pad ↓ or stick ↓ |
-| Pause menu | `P` | Y |
-| Settings | `O` | Start |
+| Change lane | `←` `→` or `A` `D` | Hold the left stick left / right (let go: middle), or D-pad |
+| Jump to a lane | `1` `2` `3` | X, Y, B |
+| Steer with the mouse (can be turned off) | pointer left/right of the ship, above it to fly | |
+| Jump (tap), fly (hold) | `Space` or `↑` | A, RT, D-pad ↑ or stick ↑ |
+| Land | `↓` or `S` | D-pad ↓ or stick ↓ (or let go of A) |
+| Pause menu | `P` | Start |
+| Settings | `O` | Start on the title menu, or from the pause menu |
 | Full screen | `F` | |
 | Audio sync, if gems feel early or late | `[` `]` | LB / RB |
 | Close settings, resume, close the game | `Esc` | Back / View |
 | Visualizer (title menu) | `V` | X |
+
+The keys themselves (two per action), mouse control, the jump style and the stick (hold for lanes or analog, and its sensitivity) are in Settings → Controls. The keys in the table are the defaults; `[` `]`, `O`, `F`, `Esc` and `Enter` stay fixed. With **Jump: Toggle** a press goes up and stays there, the next press lands.
 
 In menus `↑` `↓` (or the D-pad / stick) choose a row, `←` `→` change it, `Enter` (or A) selects. With the upper level turned off there is no jumping: the ship stays on the road. The corner buttons (pause, settings, full screen, close) hide while you play and come back when the mouse moves.
 
@@ -76,18 +93,20 @@ Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switc
 
 ## Settings (`O`)
 
-Everything applies instantly and is saved. Four tabs:
+Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Four tabs:
 
 - **Game**: difficulty, upper level, barriers, note density, speed, lane shuffling
-- **World**: world, hills, bends, arches over the road, light show (off / calm / full), horizon equalizer
+- **World**: world, hills, bends, road events, arches over the road, light show (off / calm / full), horizon equalizer
 - **Visuals**: gem colors (by lane / by sound), dive effects, screen shake, hints, graphics quality (low turns off the glow pass)
-- **Controls**: mouse control, gamepad rumble, audio sync, and the full list of keys and gamepad buttons
+- **Controls**: mouse control, jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
 
 ## How it works
 
 - The page's `<video>` is routed through Web Audio. While the game is open the music you hear is delayed by 3 s, so the analyser hears the song 3 s ahead: that is how gems can travel towards you and land on the beat. Opening the game starts a 3 s countdown; closing it rewinds the song 3 s, so nothing is skipped. Pausing freezes the audio graph, so the delayed seconds wait for you.
 - Onsets come from spectral flux in three bands (bass, mids, highs) with an adaptive threshold.
 - The road is a 3D curve sampled from loudness, re-meshed every frame around a floating origin so long sessions keep their precision.
+- Road events are decided at the front of the road, 3 s before you hear them: a quiet stretch starts a glide, and when the music comes back the last moments of the flight (still ahead of the ship) are bent into a landing.
+- Each road sample also carries the glide height, the corkscrew roll, the rush and the tunnel level, so the ship, the gems and the camera follow them without knowing about events.
 - A new song opens a portal at the moment its audio enters the delay line, so you fly through it exactly when you start hearing the song.
 - Best scores are stored in `chrome.storage.local`.
 
@@ -96,7 +115,7 @@ Everything applies instantly and is saved. Four tabs:
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
 - `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
-- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
+- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
 - `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`)
 - `docs/screenshots/`: the pictures in this README
