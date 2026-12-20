@@ -144,6 +144,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
   background: var(--text); color: var(--ink); font: 700 19px/1 var(--display); font-stretch: 85%; transition: transform .12s; }
 .go:hover { transform: translateY(-1px); }
 .go kbd { color: var(--ink); background: rgba(7,6,13,.1); border-color: rgba(7,6,13,.25); }
+/* The second way to start: watch the game play itself */
+.go.ghost { padding: 0 14px 0 18px; background: rgba(255,255,255,.09); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+.go.ghost kbd { color: var(--text); background: var(--raised); border-color: rgba(255,255,255,.2); }
+.opt.start { gap: 10px; }
+.opt.start .go.sel { outline: 2px solid var(--hot); outline-offset: 3px; }
 
 /* Blocking message (audio needs a click, nothing is playing, ...) */
 .gate { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px;

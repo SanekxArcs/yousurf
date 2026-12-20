@@ -1,8 +1,35 @@
 # YouSurf
 
-A chill 3D rhythm runner for YouTube Music. The road is built live from the song you're playing: faceted gems appear on the beats, the road climbs, dives and bends with the music, and it all runs through a low-poly 3D world with arches, light beams and flashes that pulse with the song.
+A chill 3D rhythm runner for YouTube Music. Open it over the song you are listening to and the road is built live from the music: gems land on the beats, the road climbs, dives and bends with the energy, and every song carries you through a portal into its own low-poly world.
 
-Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org).
+![The ship catching gems in the Aurora world](docs/screenshots/visualizer.jpg)
+
+Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org). Runs as a Chrome extension (Manifest V3) on music.youtube.com.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/title-menu.jpg" alt="Title menu with ship customization"></td>
+    <td width="50%"><img src="docs/screenshots/portal.jpg" alt="Portal with the next song's cover"></td>
+  </tr>
+  <tr>
+    <td><b>Title menu.</b> A console standing in the scene: pick difficulty and world, build your ship, or press Watch and let it fly itself.</td>
+    <td><b>Portals.</b> Every new song arrives as a ring on the road with its cover, title and artist. Fly through it into the next world.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/night-city.jpg" alt="Night city world"></td>
+    <td><img src="docs/screenshots/pause.jpg" alt="Pause menu in the Sunset world"></td>
+  </tr>
+  <tr>
+    <td><b>Worlds.</b> Night city: towers whose windows light up with the song, a grid to the horizon and the moon above.</td>
+    <td><b>Pause.</b> Resume, settings, or skip to the previous / next song and restart this one without leaving the game.</td>
+  </tr>
+</table>
+
+![Score and combo plates flying beside the ship](docs/screenshots/hud.jpg)
+
+No corner HUD: score and combo ride on two plates beside the ship, and the light bars on the wings fill towards the next multiplier.
 
 ## Install
 
@@ -13,41 +40,39 @@ npm run build
 
 Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and pick `.output/chrome-mv3`. Open (or reload) https://music.youtube.com, start a song and press the **YouSurf** button (bottom right), the toolbar icon or `Alt+Shift+G`.
 
-`npm run dev` starts WXT in watch mode with its own browser profile; `npm run zip` makes a store-ready zip.
+`npm run dev` starts WXT in watch mode with its own browser profile; `npm run zip` makes a store-ready zip. After a rebuild, reload the extension in `chrome://extensions` and then the YouTube Music tab.
+
+## Features
+
+- **Three lanes, two levels.** Move between lanes or jump straight to one with `1` `2` `3`, Guitar Hero style. Floating gems sit on an upper level: tap to hop, hold to fly.
+- **The road follows the music.** Louder-than-usual parts dive, calm parts climb, hills and bends grow with the energy. The sun and sky swing as you turn.
+- **Gems**: faceted 3D crystals with an orbiting ring, a different cut per lane. Catching one shatters it into shards and sparks.
+- **Worlds**, solid low-poly and lit by a sun, planet or moon: Sunset (red mesas and rock spires), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
+- **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, jumps between lanes and adds barriers to dodge or jump over.
+- **Visualizer** (Watch in the title menu, `V`, or X on a gamepad): the ship flies itself on Hard, at full speed, with nearly every onset turned into a gem. It takes every gem, rises for the floating ones and hops over barriers. Good as a screensaver for your playlist. Its scores are not saved as bests, and your own settings come back when you return to the menu.
+- **Your ship**: three hulls (Dart, Manta, Needle), six paints and the color of its lights (fixed, or the color of the last gem). The camera circles the ship in the menu so you see each change.
+- **Light show**: arches you fly through, painted in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer on the horizon.
+- **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!". Best score per song is saved.
+- **Gamepad** support with rumble.
 
 ## Controls
 
-- `←` `→` or `A` `D`: change lane; `1` `2` `3`: jump straight to a lane, Guitar Hero style (the colored pads under the ship)
-- `↑` / `W` / `Space`: jump to the upper level (tap = short jump, hold = keep flying); `↓` / `S`: land. With the upper level turned off there is no jumping: the ship stays on the road.
-- `P`: pause menu (the song pauses too; pausing from the player or media keys pauses the game). `↑` `↓` and `Enter` pick Resume, Settings, Full screen, Back to menu or Close; the row with Previous / Restart / Next (`←` `→` to pick) changes the song or starts it again without leaving the game
-- Mouse: left/right picks the lane, above the ship flies
-- `[` `]`: sync offset, if gems feel early or late (saved)
-- `O`: settings, `F`: full screen, `Esc`: close settings, resume from pause, or close the game
-- On the title menu: `↑` `↓` pick a row (start, difficulty, world, ship, paint, lights, buttons), `←` `→` change it, `Enter` starts
-- The corner buttons (pause, settings, full screen, close) hide while you play and come back when the mouse moves
+| Action | Keyboard / mouse | Gamepad |
+| --- | --- | --- |
+| Change lane | `←` `→` or `A` `D`, mouse left/right | Left stick or D-pad |
+| Jump to a lane | `1` `2` `3` | |
+| Jump (tap), fly (hold) | `↑`, `W` or `Space`, mouse above the ship | A, RT, D-pad ↑ or stick ↑ |
+| Land | `↓` or `S` | B, D-pad ↓ or stick ↓ |
+| Pause menu | `P` | Y |
+| Settings | `O` | Start |
+| Full screen | `F` | |
+| Audio sync, if gems feel early or late | `[` `]` | LB / RB |
+| Close settings, resume, close the game | `Esc` | Back / View |
+| Visualizer (title menu) | `V` | X |
 
-### Gamepad
+In menus `↑` `↓` (or the D-pad / stick) choose a row, `←` `→` change it, `Enter` (or A) selects. With the upper level turned off there is no jumping: the ship stays on the road. The corner buttons (pause, settings, full screen, close) hide while you play and come back when the mouse moves.
 
-Any controller with the standard mapping (Xbox, DualShock/DualSense, Switch Pro via Chrome). Press a button once so Chrome exposes it. If a racing wheel or a flight stick is plugged in too, the game ignores it and listens to the real controller; with several controllers it follows the one whose buttons you press.
-
-- Left stick (analog) or D-pad: lane
-- A, RT, D-pad ↑ or stick ↑: jump, hold to fly · B, D-pad ↓ or stick ↓: land
-- Y: pause · LB / RB: audio sync · Start: settings · Back / View: close
-- In menus: D-pad or stick to choose, A to select, B to go back
-- Rumble on catches, combo milestones and crashes (can be turned off)
-
-## What you see
-
-- **Title menu**: a glass console standing in the scene next to your ship. Pick Easy, Medium or Hard, a world, and build the ship: three hulls (Dart, Manta, Needle), six paints and the color of its lights (a fixed one, or the color of the last gem). The camera comes round the ship so you see the changes at once. Settings, Full screen and Close are in the console too.
-- **Worlds**, all solid low-poly 3D lit by the sun, planet or moon in the sky: Sunset (red mesas and rock spires), Cosmos (an asteroid field by a ringed planet), Night city (towers whose windows light up with the song) and Aurora (a fjord of snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
-- **The road** follows the music: louder-than-usual parts dive, calm parts climb, rolling hills and left/right bends grow with the energy. The sun and sky swing as you turn.
-- **Gems**: faceted 3D crystals with an orbiting ring, a different cut per lane color (or by sound). Floating gems on the upper level come in short runs with a rest on the road in between; each stands on a stem with a ring on the road. Catching one shatters it into shards and sparks.
-- **HUD in the world**, nothing in the corners: two plates fly beside the ship (score and your best on the left; multiplier, combo and accuracy on the right), and the ten light bars on the wings fill towards the next multiplier.
-- **Portals**: every new song arrives as a ring on the road carrying its cover, title and artist. Fly through it and the score of the last song is saved, the new one starts from zero and, with the world on Auto, you come out in another world.
-- **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, jumps between lanes and adds barriers. On Easy and Medium a lane change never comes together with a level change, and far lanes are reached through the middle one.
-- **Barriers** (Hard): solid blocks to dodge or jump over.
-- **Light show**: massive arches you fly through, painted in the color of the last beat, and light beams on both sides, flashing with bass, mids and highs; an equalizer on the horizon.
-- **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!".
+Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switch Pro via Chrome). Press a button once so Chrome exposes it. A racing wheel or flight stick plugged in at the same time is ignored; with several controllers the game follows the one whose buttons you press.
 
 ## Settings (`O`)
 
@@ -60,21 +85,24 @@ Everything applies instantly and is saved. Four tabs:
 
 ## How it works
 
-- The page's `<video>` is routed through Web Audio. While the game is open the music you hear is delayed by 3 s, so the analyser sees the song 3 s ahead: that's how notes can travel towards you and land on the beat. Opening the game starts a 3 s countdown (silence); closing it rewinds the song 3 s, so nothing is skipped. Pausing freezes the audio graph, so the delayed seconds wait for you.
+- The page's `<video>` is routed through Web Audio. While the game is open the music you hear is delayed by 3 s, so the analyser hears the song 3 s ahead: that is how gems can travel towards you and land on the beat. Opening the game starts a 3 s countdown; closing it rewinds the song 3 s, so nothing is skipped. Pausing freezes the audio graph, so the delayed seconds wait for you.
 - Onsets come from spectral flux in three bands (bass, mids, highs) with an adaptive threshold.
 - The road is a 3D curve sampled from loudness, re-meshed every frame around a floating origin so long sessions keep their precision.
-- Best score per song is stored in `chrome.storage.local`.
+- A new song opens a portal at the moment its audio enters the delay line, so you fly through it exactly when you start hearing the song.
+- Best scores are stored in `chrome.storage.local`.
 
 ## Project layout
 
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
-- `src/game/`: rules and state (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
+- `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
 - `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
 - `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`)
+- `docs/screenshots/`: the pictures in this README
 
 ## Known limits
 
-- Only one Web Audio graph can own the player: equalizer / volume booster extensions on the same tab will conflict.
+- Only one Web Audio graph can own the player: equalizer or volume booster extensions on the same tab will conflict.
 - Very large windows are rendered a little below native resolution to keep the frame rate up.
+- Works on music.youtube.com only.

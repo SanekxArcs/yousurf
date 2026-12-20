@@ -52,6 +52,11 @@ export class GameState {
   private holdUp = false;
   private jumpT = 0;
   mouseMode = false;
+  /** Visualizer: the ship flies itself. */
+  auto = false;
+  private autoUp = false;
+  private autoRate = 18;
+  private graceUntil = -1;
   private mouseUp = false;
   private mouseAnchor: { x: number; y: number } | null = null;
 
@@ -130,6 +135,7 @@ export class GameState {
     this.lastBlockT = -1;
     this.drop = this.pitch = this.pulse = this.shake = 0;
     this.lastNow = undefined;
+    this.graceUntil = -1;
     this.track.reset(t0);
     this.resetScore();
     this.running = true;
@@ -289,15 +295,16 @@ export class GameState {
 
   update(now: number, dt: number) {
     this.now = now;
+    if (this.auto) this.steer(now);
     const prevX = this.px;
-    this.px += (this.targetX - this.px) * damp(18, dt);
+    this.px += (this.targetX - this.px) * damp(this.auto ? this.autoRate : 18, dt);
     this.vx = dt > 0 ? (this.px - prevX) / dt : 0;
 
     // Vertical: quick rise, a touch slower fall, so a jump reads as an arc.
     this.jumpT = Math.max(0, this.jumpT - dt);
-    const wantUp = this.opts.air && (this.mouseMode ? this.mouseUp : this.holdUp || this.jumpT > 0);
+    const wantUp = this.auto ? this.autoUp : this.opts.air && (this.mouseMode ? this.mouseUp : this.holdUp || this.jumpT > 0);
     const ty = wantUp ? 1 : 0;
-    this.py += (ty - this.py) * damp(ty > this.py ? 16 : 10, dt);
+    this.py += (ty - this.py) * damp(this.auto ? 20 : ty > this.py ? 16 : 10, dt);
 
     // Audio frame being heard right now.
     while (this.frames.length && this.frames[0].t <= now) this.frame = this.frames.shift()!;
@@ -324,6 +331,10 @@ export class GameState {
 
     // Coming back from a hidden tab: let old notes go without punishing.
     const skip = this.lastNow !== undefined && now - this.lastNow > 0.5;
+    // A frame that came late gave the autopilot no time to steer: it keeps the gems of that frame
+    // and of the moment after it, while the ship catches up.
+    if (this.auto && this.lastNow !== undefined && now - this.lastNow > 0.05) this.graceUntil = now + 0.15;
+    const stalled = this.auto && now <= this.graceUntil;
     this.lastNow = now;
 
     for (const n of this.notes) {
@@ -337,7 +348,7 @@ export class GameState {
       const up = this.py > 0.5;
       if (n.kind === 'orb') {
         this.total++;
-        if (d < 0.55 && up === n.air) {
+        if ((d < 0.55 && up === n.air) || stalled) {
           n.state = 1;
           this.hit(n);
         } else {
@@ -345,7 +356,7 @@ export class GameState {
           this.combo = 0;
           this.onEvent('miss', n);
         }
-      } else if (d < 0.42 && this.py < 0.45) {
+      } else if (d < 0.42 && this.py < 0.45 && !stalled) {
         n.state = 1;
         this.combo = 0;
         this.shake = 0.35;
@@ -374,6 +385,28 @@ export class GameState {
     this.pulse = 1;
     this.onEvent('hit', n);
     if (this.combo % 25 === 0) this.onEvent('milestone', n);
+  }
+
+  /**
+   * Visualizer autopilot: go for the next gem, glide when there is time and snap when there is not,
+   * rise shortly before a floating gem, hop over a barrier that is in the way.
+   */
+  private steer(now: number) {
+    const n = this.nextOrb();
+    let up = false;
+    this.autoRate = 7;
+    if (n) {
+      const left = n.t - now;
+      this.targetX = n.lane - 1;
+      this.autoRate = clamp(4 / Math.max(left, 0.02), 7, 30);
+      up = n.air && (left < 0.3 || (this.py > 0.5 && left < 0.9));
+    }
+    if (!up && (!n || n.air || n.t - now > 0.25)) {
+      up = this.notes.some(
+        (o) => o.kind === 'block' && o.state === 0 && !o.dead && o.t - now < 0.2 && Math.abs(this.px - (o.lane - 1)) < 0.5
+      );
+    }
+    this.autoUp = up;
   }
 
   /** The next coming orb (for the level hint). */

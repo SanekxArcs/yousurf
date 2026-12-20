@@ -249,7 +249,20 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const glowBtns = pick('glow', Object.keys(GLOWS), (id) => dot(GLOWS[id].name, GLOWS[id].color));
   const titleTrack = el('div', { class: 'track' });
   const goKey = el('kbd', { text: 'Enter' });
-  const goBtn = el('button', { class: 'go', onclick: () => begin() }, 'Start', goKey);
+  /** Visualizer: the game plays itself on Hard, at full speed, with every note. Set for one run. */
+  let watch = false;
+  const WATCH_HINT = 'Visualizer: the ship flies itself on Hard, at full speed, with every note.';
+  const startRun = (w: boolean) => {
+    if (watch !== w) {
+      watch = w;
+      applySettings();
+    }
+    begin();
+  };
+  const goBtn = el('button', { class: 'go', onclick: () => startRun(false) }, 'Start', goKey);
+  const watchKey = el('kbd', { text: 'V' });
+  const watchBtn = el('button', { class: 'go ghost', title: WATCH_HINT, onclick: () => startRun(true) }, 'Watch', watchKey);
+  let startSel = 0;
   const actionBtns = [
     el('button', { text: 'Settings', onclick: () => togglePanel(true) }),
     el('button', { text: 'Full screen', onclick: () => toggleFull() }),
@@ -264,7 +277,15 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   /** A row of the title menu: what left / right and Enter do there (Enter starts the run by default), and its one-line hint. */
   type TitleRow = { el: HTMLElement; move?: (d: number) => void; enter?: () => void; hint: () => string };
   const TITLE_ROWS: TitleRow[] = [
-    { el: el('div', { class: 'opt start' }, goBtn), hint: () => (song ? 'The road is built from the song as it plays.' : 'Start any song on YouTube Music first.') },
+    {
+      el: el('div', { class: 'opt start' }, goBtn, watchBtn),
+      move: (d) => {
+        startSel = Math.max(0, Math.min(1, startSel + d));
+        selectTitle(titleSel);
+      },
+      enter: () => (startSel ? watchBtn : goBtn).click(),
+      hint: () => (!song ? 'Start any song on YouTube Music first.' : startSel ? WATCH_HINT : 'The road is built from the song as it plays.'),
+    },
     { el: optRow('Difficulty', el('div', { class: 'seg' }, ...modeBtns)), move: (d) => cycle('mode', Object.keys(MODES), d), hint: () => MODES[settings.mode]?.hint || '' },
     {
       el: optRow('World', el('div', { class: 'worlds' }, ...swatches)),
@@ -298,6 +319,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     titleSel = (i + TITLE_ROWS.length) % TITLE_ROWS.length;
     TITLE_ROWS.forEach((r, j) => r.el.classList.toggle('sel', j === titleSel));
     actionBtns.forEach((b, j) => b.classList.toggle('sel', titleSel === TITLE_ROWS.length - 1 && j === actionSel));
+    watchBtn.classList.toggle('sel', titleSel === 0 && startSel === 1);
     titleHint.textContent = TITLE_ROWS[titleSel].hint();
   }
   TITLE_ROWS.forEach((r, i) => r.el.addEventListener('pointerenter', () => selectTitle(i)));
@@ -512,15 +534,20 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!HULLS[settings.hull]) settings.hull = DEFAULTS.hull;
     if (!PAINTS[settings.paint]) settings.paint = DEFAULTS.paint;
     if (!GLOWS[settings.glow]) settings.glow = DEFAULTS.glow;
-    const base = MODES[settings.mode];
-    // Note density: a higher threshold and longer gaps mean fewer notes.
-    const dens = { few: { dk: 0.45, gap: 1.4 }, normal: { dk: 0, gap: 1 }, many: { dk: -0.35, gap: 0.75 } }[settings.density] || { dk: 0, gap: 1 };
+    // The visualizer takes the hardest setup whatever is saved, and gives it back afterwards.
+    const eff: Options = watch ? { ...settings, mode: 'hard', speed: 'fast', density: 'many', air: true, gates: 'auto', hints: false } : settings;
+    const base = MODES[eff.mode];
+    // Note density: a higher threshold and longer gaps mean fewer notes. The visualizer lets nearly every onset through.
+    const dens = watch
+      ? { dk: -0.55, gap: 0.6 }
+      : { few: { dk: 0.45, gap: 1.4 }, normal: { dk: 0, gap: 1 }, many: { dk: -0.35, gap: 0.75 } }[eff.density] || { dk: 0, gap: 1 };
     Object.assign(engine.config, {
       k: base.k + dens.dk,
       minGap: base.minGap * dens.gap,
       bandGap: base.bandGap * Math.max(1, dens.gap),
     });
-    state.setOptions(settings);
+    state.setOptions(eff);
+    state.auto = watch;
     if (world && appliedQuality !== settings.quality) {
       appliedQuality = settings.quality;
       world.setQuality(settings.quality);
@@ -680,15 +707,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     [['Y'], 'Pause'],
   ];
   /** Without the upper level there is no jumping, so its keys are not listed. */
-  const flying = (items: Legend): Legend => (settings.air ? items : items.filter(([, text]) => !/^(Jump, hold|Land)/.test(text)));
+  const flying = (items: Legend): Legend => (state.opts.air ? items : items.filter(([, text]) => !/^(Jump, hold|Land)/.test(text)));
 
   /** Key hints everywhere follow the device used last, so an idle gamepad doesn't hide the keyboard hints. */
   let lastDevice: 'keys' | 'pad' = 'keys';
   function updateLegends() {
     const usesPad = lastDevice === 'pad' && !!activePad();
-    onChange('device', `${usesPad ? 'pad' : 'keys'}${settings.air ? '' : ' road'}`, () => {
-      hudLegend.replaceChildren(legend(flying(usesPad ? PAD_LEGEND : KEY_LEGEND)));
+    onChange('device', `${usesPad ? 'pad' : 'keys'}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''}`, () => {
+      hudLegend.replaceChildren(
+        legend(watch ? [[[], 'Visualizer: the ship flies itself'], [[usesPad ? 'Y' : 'P'], 'Pause and menu']] : flying(usesPad ? PAD_LEGEND : KEY_LEGEND))
+      );
       goKey.textContent = usesPad ? 'A' : 'Enter';
+      watchKey.textContent = usesPad ? 'X' : 'V';
       titleLegend.replaceChildren(
         legend(
           usesPad
@@ -765,7 +795,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
     // Controls line: for the first 20 s, and again for a while after a gamepad connects.
     const left = Math.max(20 - since, (padHintUntil - performance.now()) / 1000);
-    const op = settings.hints && left > 0 && !state.paused ? Math.min(1, left / 3) : 0;
+    const op = (state.opts.hints || watch) && left > 0 && !state.paused ? Math.min(1, left / 3) : 0;
     onChange('legendOp', op.toFixed(2), () => (hudLegend.style.opacity = op.toFixed(2)));
 
     hudSync.hidden = performance.now() > syncShownUntil;
@@ -776,7 +806,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
     // Level hint: the next orb is on the other level.
     const next = state.nextOrb();
-    const showLvl = settings.hints && !!next && next.air !== state.py > 0.5 && next.t - state.now < 0.9 && !state.paused;
+    const showLvl = state.opts.hints && !!next && next.air !== state.py > 0.5 && next.t - state.now < 0.9 && !state.paused;
     hudLvl.hidden = !showLvl;
     if (showLvl && world) {
       const sh = world.shipScreen();
@@ -980,6 +1010,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         pad.prev.up = true; // the same press must not also jump
         titleEnter();
       }
+      if (down('x', pressed(2))) startRun(true);
       if (start) togglePanel();
       if (back || b) closeGame();
       return;
@@ -1023,7 +1054,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
 
   function rumble(kind: 'hit' | 'milestone' | 'crash') {
-    if (!settings.rumble || !curPad) return;
+    if (watch || !settings.rumble || !curPad) return;
     const fx: RumbleFx = {
       hit: { duration: 35, weakMagnitude: 0.3, strongMagnitude: 0 },
       milestone: { duration: 120, weakMagnitude: 0.5, strongMagnitude: 0.3 },
@@ -1067,6 +1098,11 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   function showTitle() {
     state.stop();
+    startSel = 0;
+    if (watch) {
+      watch = false;
+      applySettings();
+    }
     state.track.reset(idleT);
     world?.reset();
     pauseMenu.hidden = true;
@@ -1314,7 +1350,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   /** Saves the score if it beats the best for this song. Returns true when it did. */
   function recordBest(s: Song | null) {
-    if (!s || !state.score) return false;
+    // A score the game made by itself is nobody's best.
+    if (watch || !s || !state.score) return false;
     const isBest = state.score > (bests[s.key] || 0);
     if (isBest) {
       bests[s.key] = state.score;
@@ -1351,7 +1388,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       portalAt = NaN;
       if (portalPrev !== undefined) {
         const isBest = recordBest(portalPrev);
-        if (portalPrev && state.total >= 10) showResult(portalPrev, isBest);
+        if (portalPrev && state.total >= 10 && !watch) showResult(portalPrev, isBest);
         state.resetScore();
       }
       heard = song;
@@ -1413,7 +1450,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   // ---- input ----------------------------------------------------------------------
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!world || !settings.mouse || !state.running || state.paused) return;
+    if (!world || watch || !settings.mouse || !state.running || state.paused) return;
     const r = canvas.getBoundingClientRect();
     const sh = world.shipScreen();
     const x = e.clientX - r.left;
@@ -1455,6 +1492,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       else if (k === 'KeyF') toggleFull();
       else if (!title.hidden) {
         if (enter) titleEnter();
+        else if (k === 'KeyV') startRun(true);
         else if (upKey) selectTitle(titleSel - 1);
         else if (downKey) selectTitle(titleSel + 1);
         else if (leftKey) TITLE_ROWS[titleSel].move?.(-1);
