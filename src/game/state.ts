@@ -86,6 +86,8 @@ export class GameState {
   score = 0;
   combo = 0;
   maxCombo = 0;
+  /** The combo the last miss put an end to. */
+  broke = 0;
   hits = 0;
   total = 0;
 
@@ -414,6 +416,7 @@ export class GameState {
           this.hit(n);
         } else {
           n.state = 2;
+          this.broke = this.combo;
           this.combo = 0;
           this.onEvent('miss', n);
         }

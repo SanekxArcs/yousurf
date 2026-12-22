@@ -11,7 +11,8 @@
     "compile": "tsc --noEmit",
     "postinstall": "wxt prepare",
     "dev:bundle": "esbuild dev/entry.ts --bundle --format=iife --outfile=dev/bundle.js --log-level=warning",
-    "dev:serve": "node dev/serve.js"
+    "dev:serve": "node dev/serve.js",
+    "dev:demo": "node dev/demo.js"
   },
   "dependencies": {
     "three": "^0.187.0"

@@ -29,7 +29,7 @@ export class RoadEvents implements Part {
     scene: THREE.Scene
   ) {
     // Hexagonal rings around the road, a bit wider than the road and the upper level.
-    const ringGeo = new THREE.TorusGeometry(2.45, 0.07, 4, 6).rotateZ(Math.PI / 6);
+    const ringGeo = new THREE.TorusGeometry(3.1, 0.045, 4, 8).rotateZ(Math.PI / 8);
     for (let i = 0; i < RINGS; i++) {
       const m = new THREE.MeshStandardMaterial({ color: 0x0c0c14, metalness: 0.5, roughness: 0.4, flatShading: true });
       const ring = new THREE.Mesh(ringGeo, m);
@@ -83,7 +83,7 @@ export class RoadEvents implements Part {
       const appear = clamp((sp.dNow + range - d) / 6, 0, 1);
       ring.visible = tn > 0.02 && appear > 0 && this.s.gp < 0.5;
       if (!ring.visible) continue;
-      sp.place(this.s, 0, 0.85, ring.position);
+      sp.place(this.s, 0, 1.15, ring.position);
       sp.orient(this.s, ring.quaternion);
       const sc = (0.4 + 0.6 * tn) * (0.5 + 0.5 * appear);
       ring.scale.set(sc, sc, 1);

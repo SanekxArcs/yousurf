@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { CAM_BACK, clamp } from '../game/config';
 import { easeOutBack } from './assets';
-import { DISPLAY_FONT } from './hud';
+import { hazy } from './air';
+import { DISPLAY_FONT, onFont } from '../ui/font';
 import { NOISE, TONE, fresh, type Part, type Space, glsl } from './space';
 import type { Theme } from './themes';
 
@@ -22,7 +23,7 @@ const SIGN_H = 300;
 
 export class Portal implements Part {
   private group = new THREE.Group();
-  private ringMat = new THREE.MeshStandardMaterial({ metalness: 0.4, roughness: 0.45, flatShading: true });
+  private ringMat = hazy(new THREE.MeshStandardMaterial({ metalness: 0.4, roughness: 0.45, flatShading: true }));
   private veilMat: THREE.ShaderMaterial;
   private canvas = document.createElement('canvas');
   private tex: THREE.CanvasTexture;
@@ -37,7 +38,7 @@ export class Portal implements Part {
     private sp: Space,
     scene: THREE.Scene
   ) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.26, 5, 12).rotateZ(Math.PI / 12), this.ringMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(RADIUS, 0.15, 6, 72), this.ringMat);
     ring.position.y = CENTER_Y;
 
     this.veilMat = new THREE.ShaderMaterial({
@@ -90,6 +91,7 @@ export class Portal implements Part {
     this.sign.position.set(0, CENTER_Y + 2.05, 0.05);
     this.sign.renderOrder = 5;
 
+    onFont(() => this.paint());
     this.group.add(ring, veil, this.sign);
     this.group.visible = false;
     scene.add(this.group);
@@ -106,8 +108,8 @@ export class Portal implements Part {
     u.uTop.value.set(next.sky.top);
     u.uMid.value.set(next.sky.mid);
     u.uHor.value.set(next.sky.hor);
-    u.uA.value.set(next.sky.a);
-    this.ringMat.emissive.set(next.lanes[1]).multiplyScalar(0.12);
+    u.uA.value.set(next.sky.glow);
+    this.ringMat.emissive.set(next.sky.glow).multiplyScalar(0.7);
     this.song = song;
     this.art = null;
     this.paint();
@@ -137,11 +139,8 @@ export class Portal implements Part {
     if (!song) return;
     g.beginPath();
     g.roundRect(4, 4, SIGN_W - 8, SIGN_H - 8, 30);
-    g.fillStyle = 'rgba(9, 9, 18, 0.78)';
+    g.fillStyle = 'rgba(10, 13, 28, 0.82)';
     g.fill();
-    g.lineWidth = 3;
-    g.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-    g.stroke();
     const size = SIGN_H - 60;
     let x = 44;
     if (this.art) {
@@ -167,11 +166,11 @@ export class Portal implements Part {
     g.textBaseline = 'alphabetic';
     g.textAlign = 'left';
     g.fillStyle = '#f3f0fa';
-    g.font = `700 84px ${DISPLAY_FONT}`;
+    g.font = `700 66px ${DISPLAY_FONT}`;
     g.fillText(fit(song.title, room), x, song.artist ? 142 : 178);
     if (song.artist) {
       g.fillStyle = 'rgba(243, 240, 250, 0.66)';
-      g.font = `500 50px ${DISPLAY_FONT}`;
+      g.font = `400 42px ${DISPLAY_FONT}`;
       g.fillText(fit(song.artist, room), x, 218);
     }
     this.tex.needsUpdate = true;

@@ -1,33 +1,37 @@
 /**
- * Around the road: the land under it (a low-poly landscape with a valley along the road, a city floor
- * or water), the arches you fly through, light beams, and solid scenery standing along the road.
+ * Around the road: the land under it (a low-poly landscape with a valley along the road, a sea of clouds,
+ * a wet city floor or still water), the gates you fly through, light beams, and solid scenery near and far.
  */
 import * as THREE from 'three';
 import type { Note } from '../game/state';
 import { HALF_W, clamp, damp, lerp } from '../game/config';
-import { frameGeometry } from './assets';
-import { NOISE, TONE, fresh, type Part, type Space, col, glsl } from './space';
+import { AIR, air, hazy } from './air';
+import { asteroidGeometry, gateGeometry, iceGeometry, rockGeometry, towerGeometry } from './gates';
+import { NOISE, TONE, fresh, type Part, type Space, glsl } from './space';
 import type { Theme } from './themes';
 
-const FRAMES = 8;
-const FRAME_GAP = 8;
+const FRAMES = 5;
+const FRAME_GAP = 15;
 const SLOTS = 14; // scenery slots per side
 const CELL = 7; // terrain facet size
 const GRID = 128; // terrain cells per side
-const TERRAIN_FAR = (CELL * GRID) / 2 - CELL;
 const DEPTH = 16; // how far below the road the scenery is rooted
+/** The far field: one thing per cell of a wide grid that stands still in the world. */
+const FCELL = 27;
+const FRAD = 9;
+const FSIDE = FRAD * 2 + 1;
 const hash = (n: number) => {
   const x = Math.sin(n * 127.1 + 11.7) * 43758.5453;
   return x - Math.floor(x);
 };
 const ease = (k: number) => k * k * (3 - 2 * k);
 
+type Props = { near: THREE.InstancedMesh; far: THREE.InstancedMesh | null };
+
 export class Scenery implements Part {
   // Light show state, driven by beats.
   private kick = 0;
   private kickS = 0;
-  private twist = 0;
-  private twistAmp = 0.04;
   private laserFlash = [0, 0, 0, 0, 0, 0, 0, 0];
   readonly lightColor = new THREE.Color('#ffffff');
 
@@ -38,19 +42,15 @@ export class Scenery implements Part {
   private baseY: number | null = null;
   private heading = 0;
 
-  private frames: THREE.Mesh[] = [];
-  private frameMat = new THREE.MeshStandardMaterial({ metalness: 0.35, roughness: 0.5, flatShading: true });
-  private frameBase = new THREE.Color(0x2a2d3c);
-  private framePaint = new THREE.Color(0x2a2d3c);
-  private frameGeos: Record<string, THREE.BufferGeometry>;
+  private frames: { group: THREE.Group; body: THREE.Mesh; glow: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = [];
+  private frameMat = hazy(new THREE.MeshStandardMaterial({ metalness: 0.1, roughness: 0.75, flatShading: true }));
+  private frameGeos: Partial<Record<Theme['frame'], ReturnType<typeof gateGeometry>>> = {};
+  private framePaint = new THREE.Color('#ffffff');
 
   private lasers: THREE.Mesh[] = [];
   private laserMats: THREE.MeshBasicMaterial[] = [];
 
-  private spires: THREE.InstancedMesh;
-  private shards: THREE.InstancedMesh;
-  private asteroids: THREE.InstancedMesh;
-  private towers: THREE.InstancedMesh;
+  private props: Record<Theme['props'], Props>;
   private towerMat: THREE.ShaderMaterial;
 
   private s = fresh();
@@ -61,37 +61,47 @@ export class Scenery implements Part {
 
   constructor(
     private sp: Space,
-    scene: THREE.Scene,
+    private scene: THREE.Scene,
     private camera: THREE.Camera
   ) {
-    // ---- terrain: faceted mountains or mesas, with a valley that follows the road ----
+    // ---- terrain: faceted mountains or mesas, or clouds, with a valley that follows the road ----
     this.terrainMat = new THREE.ShaderMaterial({
-      transparent: true,
       uniforms: {
+        ...air,
         uSnap: { value: new THREE.Vector2() },
         uShip: { value: new THREE.Vector2() },
         uDir: { value: new THREE.Vector2(0, -1) },
         uAmp: { value: 30 },
         uScale: { value: 80 },
         uTerrace: { value: 0 },
+        uSoft: { value: 0 },
+        uSnow: { value: 0 },
+        uTime: { value: 0 },
         uLow: { value: new THREE.Color() },
         uHigh: { value: new THREE.Color() },
         uSun: { value: sp.sunDir },
         uSunCol: { value: new THREE.Color() },
         uSkyCol: { value: new THREE.Color() },
         uGroundCol: { value: new THREE.Color() },
-        uHaze: { value: new THREE.Color() },
-        uFar: { value: TERRAIN_FAR },
         uPulse: { value: 0 },
       },
       vertexShader: glsl`
         uniform vec2 uSnap, uShip, uDir;
-        uniform float uAmp, uScale, uTerrace;
+        uniform float uAmp, uScale, uTerrace, uSoft, uTime;
         varying vec3 vRel;
-        varying vec3 vView;
+        varying vec3 vNor;
         varying float vH;
+        varying float vY;
         ${NOISE}
         float height(vec2 w) {
+          if (uSoft > 0.5) {
+            // Clouds: round puffs on long swells, rolling slowly.
+            w += vec2(uTime * 0.6, uTime * 0.25);
+            float big = vnoise(w / (uScale * 1.6));
+            float a = 1.0 - abs(2.0 * vnoise(w / 34.0 + 3.0) - 1.0);
+            float b = 1.0 - abs(2.0 * vnoise(w / 17.0 - 5.0) - 1.0);
+            return big * big * 0.75 + (1.0 - (1.0 - a) * (1.0 - a)) * 0.24 + b * 0.1;
+          }
           float n = fbm(w / uScale);
           float ridge = 1.0 - abs(2.0 * vnoise(w / (uScale * 2.3) + 7.0) - 1.0);
           float h = smoothstep(0.22, 0.9, n * 0.7 + ridge * ridge * 0.42);
@@ -99,36 +109,58 @@ export class Scenery implements Part {
           if (uTerrace > 0.5) { float s = h * uTerrace; h = (floor(s) + smoothstep(0.3, 0.7, fract(s))) / uTerrace; }
           return h;
         }
-        void main() {
-          vec2 a = position.xz + uSnap;
+        float shaped(vec2 p) {
           // The road gets a valley: the land rises with the sideways distance from its line.
-          vec2 r = position.xz - uShip;
+          vec2 r = p - uShip;
           float side = abs(r.x * uDir.y - r.y * uDir.x);
-          float h = height(a) * smoothstep(20.0, 66.0, side) + vnoise(a / 11.0) * 0.035;
+          vec2 a = p + uSnap;
+          if (uSoft > 0.5) return height(a) * mix(0.38, 1.0, smoothstep(12.0, 90.0, side));
+          return height(a) * smoothstep(20.0, 66.0, side) + vnoise(a / 11.0) * 0.035;
+        }
+        void main() {
+          float h = shaped(position.xz);
           vH = h;
+          vY = h * uAmp;
           vec4 wp = modelMatrix * vec4(position.x, h * uAmp, position.z, 1.0);
-          vRel = wp.xyz;
-          vec4 mv = viewMatrix * wp;
-          vView = mv.xyz;
-          gl_Position = projectionMatrix * mv;
+          vNor = vec3(0.0, 1.0, 0.0);
+          if (uSoft > 0.5) {
+            float hx = shaped(position.xz + vec2(5.0, 0.0));
+            float hz = shaped(position.xz + vec2(0.0, 5.0));
+            vNor = normalize(vec3((h - hx) * uAmp, 5.0, (h - hz) * uAmp));
+          }
+          vRel = wp.xyz - cameraPosition;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }`,
       fragmentShader: glsl`
-        uniform vec3 uLow, uHigh, uSun, uSunCol, uSkyCol, uGroundCol, uHaze;
-        uniform float uFar, uPulse;
+        uniform vec3 uLow, uHigh, uSun, uSunCol, uSkyCol, uGroundCol;
+        uniform float uPulse, uSoft, uSnow, uTerrace;
         varying vec3 vRel;
-        varying vec3 vView;
+        varying vec3 vNor;
         varying float vH;
+        varying float vY;
+        ${AIR}
         void main() {
           // One normal per facet: that is the whole low-poly look.
           vec3 n = normalize(cross(dFdx(vRel), dFdy(vRel)));
           if (n.y < 0.0) n = -n;
-          vec3 alb = mix(uLow, uHigh, smoothstep(0.06, 0.78, vH));
-          // Cliffs are darker than flats: strata on mesas, bare rock under the snow.
-          alb *= mix(0.5, 1.0, smoothstep(0.3, 0.85, n.y));
-          vec3 c = alb * (mix(uGroundCol, uSkyCol, n.y * 0.5 + 0.5) + uSunCol * max(dot(n, uSun), 0.0)) * (1.0 + uPulse * 0.2);
-          float dist = length(vView);
-          c = mix(c, uHaze, smoothstep(40.0, uFar, dist) * 0.92);
-          gl_FragColor = vec4(c, 1.0 - smoothstep(uFar * 0.82, uFar, dist));
+          vec3 c;
+          if (uSoft > 0.5) {
+            // Clouds let light through: wrapped light, bright rims, cool hollows. A trace of the facets stays.
+            vec3 m = normalize(mix(normalize(vNor), n, 0.3));
+            float lam = clamp(dot(m, uSun) * 0.6 + 0.4, 0.0, 1.0);
+            vec3 alb = mix(uLow, uHigh, smoothstep(0.06, 0.5, vH));
+            c = alb * (mix(uGroundCol, uSkyCol, m.y) * 0.62 + uSunCol * lam * lam * 0.52);
+            c += aGlow * pow(max(dot(normalize(vRel), aBody), 0.0), 6.0) * 0.18;
+          } else {
+            vec3 alb = mix(uLow, uHigh, smoothstep(0.06, 0.78, vH));
+            // Strata on the cliffs of mesas; bare rock where snow can't hold.
+            if (uTerrace > 0.5) alb *= 0.86 + 0.14 * step(0.45, fract(vY * 0.42)) + 0.1 * step(0.8, fract(vY * 0.17));
+            float flatness = smoothstep(0.45, 0.88, n.y);
+            alb = mix(alb, mix(alb * mix(0.62, 1.0, flatness), mix(uLow * 0.8, alb, smoothstep(0.62, 0.8, n.y)), uSnow), 1.0);
+            c = alb * (mix(uGroundCol, uSkyCol, n.y * 0.5 + 0.5) + uSunCol * max(dot(n, uSun), 0.0));
+          }
+          c *= 1.0 + uPulse * 0.1;
+          gl_FragColor = vec4(hazed(c, vRel), 1.0);
           ${TONE}
         }`,
     });
@@ -137,64 +169,92 @@ export class Scenery implements Part {
     this.terrain.frustumCulled = false;
     scene.add(this.terrain);
 
-    // ---- flat ground: a city floor of blocks and streets, or water ----
+    // ---- flat ground: wet streets, or water; both mirror the sky ----
     this.floorMat = new THREE.ShaderMaterial({
       transparent: true,
-      depthWrite: false,
       uniforms: {
+        ...air,
         uOff: { value: new THREE.Vector2() },
         uCol: { value: new THREE.Color() },
-        uSky: { value: new THREE.Color() },
-        uBg: { value: new THREE.Color() },
-        uFar: { value: 420 },
+        uLit: { value: new THREE.Color() },
+        uA: { value: new THREE.Color() },
+        uB: { value: new THREE.Color() },
+        uAurora: { value: 0 },
         uPulse: { value: 0 },
         uKind: { value: 0 },
         uTime: { value: 0 },
       },
       vertexShader: glsl`
         varying vec2 vXZ;
-        varying vec3 vView;
+        varying vec3 vRel;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vXZ = wp.xz;
-          vec4 mv = viewMatrix * wp;
-          vView = mv.xyz;
-          gl_Position = projectionMatrix * mv;
+          vRel = wp.xyz - cameraPosition;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }`,
       fragmentShader: glsl`
         uniform vec2 uOff;
-        uniform vec3 uCol, uSky, uBg;
-        uniform float uFar, uPulse, uKind, uTime;
+        uniform vec3 uCol, uLit, uA, uB;
+        uniform float uPulse, uKind, uTime, uAurora;
         varying vec2 vXZ;
-        varying vec3 vView;
+        varying vec3 vRel;
         ${NOISE}
+        ${AIR}
         void main() {
           vec2 w = vXZ + uOff;
-          // The floor is one huge quad: the distance has to be measured per pixel, not per corner.
-          float dist = length(vView);
-          float fade = 1.0 - smoothstep(uFar * 0.2, uFar, dist);
-          if (uKind < 0.5) {
-            // City floor: dark blocks in slightly different tones, with lit streets between them.
-            vec2 g = w / 8.0;
-            vec2 fw = fwidth(g);
-            vec2 dg = abs(fract(g - 0.5) - 0.5);
-            vec2 street = 1.0 - smoothstep(vec2(0.045), vec2(0.045) + fw * 1.5, dg);
-            float line = max(street.x, street.y);
-            line = mix(line, 0.16, smoothstep(0.2, 0.7, max(fw.x, fw.y)));
-            float block = hash21(floor(g));
-            vec3 c = uBg * (1.2 + block * 1.6) + uSky * 0.03 * block;
-            c = mix(c, uCol * (0.3 + uPulse * 0.5), line);
-            gl_FragColor = vec4(mix(uBg, c, fade), 1.0);
-          } else {
-            // Water: dark, with slow ripples and long streaks of the sky's light.
-            float n = fbm(w * 0.22 + vec2(uTime * 0.05, uTime * 0.11));
-            float rip = sin((w.y + n * 9.0) * 0.9 + uTime * 0.7) * 0.5 + 0.5;
-            float glint = pow(rip, 6.0) * smoothstep(0.35, 0.75, n);
-            float fres = smoothstep(3.0, uFar * 0.3, dist);
-            float streak = smoothstep(0.42, 0.8, fbm(vec2(w.x * 0.07, w.y * 0.012) + n * 0.6));
-            vec3 c = mix(uCol * 0.5, uSky * 0.4, fres * (0.3 + streak * 0.7)) + uSky * glint * (0.5 + uPulse * 0.8);
-            gl_FragColor = vec4(mix(uBg, c, fade), 0.96);
+          float dist = length(vRel);
+          vec3 v = vRel / dist;
+          // Ripples: strong near the camera, calm far away where they would only flicker.
+          float calm = exp(-dist * 0.012);
+          vec2 q = w * vec2(1.1, 0.55);
+          float t = uTime * 0.35;
+          vec2 g = vec2(vnoise(q + t) - vnoise(q * 1.7 - t), vnoise(q * 1.3 + 9.0 - t) - vnoise(q * 2.1 + t)) * (uKind < 0.5 ? 0.05 : 0.11) * (0.25 + calm);
+          vec3 n = normalize(vec3(g.x, 1.0, g.y));
+          vec3 r = reflect(v, n);
+          r.y = abs(r.y);
+          float fres = 0.05 + 0.85 * pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 3.5);
+          vec3 sky = skyAt(r);
+          float ang = atan(r.x, -r.z);
+          if (uAurora > 0.0) {
+            // The curtains, smeared down the water.
+            float fold = vnoise(vec2(ang * 3.3 + uTime * 0.03, 2.0));
+            float band = smoothstep(0.35, 0.75, vnoise(vec2(ang * 2.2, 5.0))) * smoothstep(0.02, 0.2, r.y) * exp(-r.y * 2.2);
+            sky += mix(uA, uB, smoothstep(0.15, 0.6, r.y)) * band * (0.35 + fold) * 0.75 * uAurora;
           }
+          vec3 c;
+          if (uKind < 0.5) {
+            // Streets: dark wet blocks, warm lines of lamps, and traffic running along them.
+            vec2 gd = w / 27.0;
+            vec2 fw = fwidth(gd);
+            vec2 dg = abs(fract(gd) - 0.5);
+            vec2 st = 1.0 - smoothstep(vec2(0.075), vec2(0.075) + fw * 1.5, dg);
+            float street = max(st.x, st.y);
+            float puddle = smoothstep(0.35, 0.65, fbm(w * 0.09));
+            c = mix(uCol * (0.7 + 0.5 * hash21(floor(gd + 0.5))), sky, fres * (0.35 + puddle * 0.65));
+            c += uLit * street * 0.045;
+            float far = 1.0 - smoothstep(0.05, 0.25, max(fw.x, fw.y));
+            vec2 cell = floor(gd);
+            // Cars: white coming, red going.
+            float lx = (fract(gd.x) - 0.5) * 27.0;
+            float ly = (fract(gd.y) - 0.5) * 27.0;
+            float az = fract(w.y / 13.0 + sign(lx) * uTime * 0.55 + hash21(vec2(cell.x, 1.0)));
+            float ax = fract(w.x / 13.0 + sign(ly) * uTime * 0.45 + hash21(vec2(cell.y, 2.0)));
+            float cz = smoothstep(0.35, 0.0, abs(abs(lx) - 0.9)) * smoothstep(0.86, 0.97, az);
+            float cx = smoothstep(0.35, 0.0, abs(abs(ly) - 0.9)) * smoothstep(0.86, 0.97, ax);
+            c += (mix(vec3(1.0, 0.12, 0.06), vec3(1.0, 0.86, 0.62), step(0.0, lx)) * cz + mix(vec3(1.0, 0.12, 0.06), vec3(1.0, 0.86, 0.62), step(0.0, ly)) * cx) * (1.1 + uPulse) * far;
+            // Lamps at the crossings, with a pool of light around each.
+            vec2 lp = (fract(gd * 3.0) - 0.5) * 9.0;
+            float edge = max(step(abs(abs(lx) - 2.2), 1.2), step(abs(abs(ly) - 2.2), 1.2));
+            c += uLit * exp(-dot(lp, lp) * 0.32) * edge * 0.3 * (0.8 + uPulse * 0.5);
+          } else {
+            c = mix(uCol, sky, fres);
+            c += uCol * (0.5 + uPulse * 0.3) * smoothstep(0.55, 0.9, fbm(w * 0.3 + t)) * calm * 0.35;
+          }
+          // The light in the sky glitters on the surface.
+          float s = max(dot(r, aBody), 0.0);
+          c += aGlow * pow(s, 320.0) * 1.1;
+          gl_FragColor = vec4(hazed(c, vRel), 1.0);
           ${TONE}
         }`,
     });
@@ -203,24 +263,31 @@ export class Scenery implements Part {
     this.floor.frustumCulled = false;
     scene.add(this.floor);
 
-    // ---- arches: solid beams of dark metal, lit from inside on the beat ----
-    const ring = (radius: number, segs: number, rot: number, y: number) => new THREE.TorusGeometry(radius, 0.3, 4, segs).rotateZ(rot).translate(0, y, 0);
-    this.frameGeos = {
-      square: frameGeometry(9.4, 6.2, 0.44, -1.3),
-      circle: ring(4.7, 64, 0, 1.7),
-      hex: ring(4.9, 6, Math.PI / 6, 1.7),
-      triangle: ring(5.8, 3, Math.PI / 2, 0.9),
-    };
+    // ---- gates ----
+    const g0 = this.gate('stone');
     for (let i = 0; i < FRAMES; i++) {
-      const m = new THREE.Mesh(this.frameGeos.square, this.frameMat);
-      this.frames.push(m);
-      scene.add(m);
+      const mat = hazy(new THREE.MeshBasicMaterial());
+      const body = new THREE.Mesh(g0.body, this.frameMat);
+      const glow = new THREE.Mesh(g0.glow, mat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      const group = new THREE.Group();
+      group.add(body, glow);
+      this.frames.push({ group, body, glow, mat });
+      scene.add(group);
     }
 
     // ---- light beams ----
-    const beamGeo = new THREE.CylinderGeometry(0.05, 0.05, 500, 6, 1, true).translate(0, 250, 0);
+    const beamGeo = new THREE.CylinderGeometry(0.5, 0.06, 260, 10, 1, true).translate(0, 130, 0);
     for (let i = 0; i < 8; i++) {
-      const m = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const m = new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      m.onBeforeCompile = (sh) => {
+        // Beams fade towards their far end instead of stopping.
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vUp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvUp = position.y / 260.0;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vUp;')
+          .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= pow(1.0 - vUp, 2.5);');
+      };
       const beam = new THREE.Mesh(beamGeo, m);
       beam.renderOrder = -3;
       beam.frustumCulled = false;
@@ -229,39 +296,55 @@ export class Scenery implements Part {
       scene.add(beam);
     }
 
-    // ---- scenery along the road ----
-    const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number) => {
-      const m = new THREE.InstancedMesh(geo, mat, n);
+    // ---- scenery along the road, and the same things far out ----
+    const rockMat = hazy(new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, flatShading: true, vertexColors: true, envMapIntensity: 0.5 }));
+    const iceMat = hazy(new THREE.MeshPhysicalMaterial({ roughness: 0.16, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.1, flatShading: true, vertexColors: true, envMapIntensity: 1.3, emissive: 0x0a2c44 }));
+    const spire = rockGeometry();
+    const stack = rockGeometry([0.95, 1.35, 0.72]);
+    const lump = asteroidGeometry();
+    this.towerMat = this.makeTowerMat();
+    this.props = {
+      spires: this.pair(spire, rockMat, false),
+      stacks: this.pair(stack, rockMat, true),
+      shards: this.pair(iceGeometry(), iceMat, false),
+      asteroids: this.pair(lump, rockMat, true),
+      towers: this.pair(towerGeometry(), this.towerMat, true),
+    };
+  }
+
+  private gate(kind: Theme['frame']) {
+    return (this.frameGeos[kind] ??= gateGeometry(kind));
+  }
+
+  private pair(geo: THREE.BufferGeometry, mat: THREE.Material, far: boolean): Props {
+    const inst = (n: number, shadow: boolean) => {
+      const g = geo.clone();
+      if (mat === this.towerMat) {
+        g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
+        g.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage));
+      }
+      const m = new THREE.InstancedMesh(g, mat, n);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
       m.visible = false;
+      m.castShadow = shadow;
       for (let i = 0; i < n; i++) m.setColorAt(i, new THREE.Color(1, 1, 1));
-      scene.add(m);
+      this.scene.add(m);
       return m;
     };
-    // Rock spires: tapered columns standing in the valley.
-    this.spires = inst(
-      new THREE.CylinderGeometry(0.42, 1, 1, 6, 3).translate(0, 0.5, 0),
-      new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, flatShading: true }),
-      SLOTS * 2
-    );
-    // Ice shards: thin glossy needles leaning out of the water.
-    this.shards = inst(
-      new THREE.ConeGeometry(1, 1, 5, 2).translate(0, 0.5, 0),
-      new THREE.MeshPhysicalMaterial({ roughness: 0.12, metalness: 0.05, clearcoat: 1, flatShading: true, envMapIntensity: 1.8, emissive: 0x062a30 }),
-      SLOTS * 2
-    );
-    this.asteroids = inst(
-      new THREE.DodecahedronGeometry(1, 0),
-      new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.1, flatShading: true, envMapIntensity: 0.8 }),
-      SLOTS * 2
-    );
-    this.towerMat = new THREE.ShaderMaterial({
+    return { near: inst(SLOTS * 2, mat !== this.towerMat), far: far ? inst(FSIDE * FSIDE, false) : null };
+  }
+
+  private makeTowerMat() {
+    return new THREE.ShaderMaterial({
       uniforms: {
+        ...air,
         uBody: { value: new THREE.Color() },
         uA: { value: new THREE.Color() },
         uB: { value: new THREE.Color() },
-        uSky: { value: new THREE.Color() },
+        uSun: { value: this.sp.sunDir },
+        uSunCol: { value: new THREE.Color() },
+        uTime: { value: 0 },
       },
       vertexShader: glsl`
         attribute float aSeed;
@@ -269,90 +352,118 @@ export class Scenery implements Part {
         varying vec3 vLocal;
         varying vec3 vSize;
         varying vec3 vN;
+        varying vec3 vNW;
+        varying vec3 vRel;
         varying float vSeed;
         varying float vLevel;
         void main() {
           vLocal = position;
           vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
           vN = normal;
+          vNW = normalize(mat3(instanceMatrix) * (normal / (vSize * vSize)));
           vSeed = aSeed;
           vLevel = aLevel;
-          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vRel = wp.xyz - cameraPosition;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }`,
       fragmentShader: glsl`
-        uniform vec3 uBody, uA, uB, uSky;
+        uniform vec3 uBody, uA, uB, uSun, uSunCol;
+        uniform float uTime;
         varying vec3 vLocal;
         varying vec3 vSize;
         varying vec3 vN;
+        varying vec3 vNW;
+        varying vec3 vRel;
         varying float vSeed;
         varying float vLevel;
         ${NOISE}
+        ${AIR}
         void main() {
-          // Windows on the four walls; the level of the music lights the tower from the ground up.
-          float side = abs(vN.x) > 0.5 ? vLocal.z * vSize.z : vLocal.x * vSize.x;
-          float hgt = vLocal.y * vSize.y;
-          vec2 cell = vec2(side * 2.2, hgt * 1.6);
-          vec2 f = fract(cell);
-          vec2 fw = fwidth(cell);
-          vec2 lo = smoothstep(vec2(0.22, 0.25) - fw, vec2(0.22, 0.25) + fw, f);
-          vec2 hi = 1.0 - smoothstep(vec2(0.78, 0.75) - fw, vec2(0.78, 0.75) + fw, f);
-          float win = lo.x * hi.x * lo.y * hi.y;
-          // Far away single windows blend into an even glow instead of flickering.
-          win = mix(win, 0.28, smoothstep(0.25, 0.8, max(fw.x, fw.y)));
           // The seed is a whole number: rounding removes the tiny interpolation noise that would speckle the hash.
           float seed = floor(vSeed + 0.5);
-          float rnd = hash21(floor(cell) + seed);
-          float lit = step(0.55, rnd) * step(vLocal.y, 0.12 + vLevel);
-          vec3 wc = mix(uA, uB, step(0.5, hash21(vec2(seed, 3.0))));
-          // Each wall catches a different amount of sky: the towers read as solid blocks.
-          float wall = vN.y > 0.5 ? 1.5 : abs(vN.x) > 0.5 ? 1.0 : 0.45;
-          vec3 c = uBody * wall + uSky * 0.05 * wall + wc * win * lit * (abs(vN.y) > 0.5 ? 0.0 : 1.0) * 0.85;
-          // A lit edge on the roof line.
-          c += wc * smoothstep(0.985, 1.0, vLocal.y) * 0.9;
-          gl_FragColor = vec4(c, 1.0);
+          float style = hash21(vec2(seed, 5.0));
+          float side = abs(vN.x) > 0.5 ? vLocal.z * vSize.z : vLocal.x * vSize.x;
+          float hgt = vLocal.y * vSize.y;
+          // Offices have wide windows in bands, homes have narrow ones.
+          vec2 cell = vec2(side * (style > 0.5 ? 1.3 : 2.6), hgt * 1.7);
+          vec2 f = fract(cell);
+          vec2 fw = fwidth(cell);
+          vec2 lo = smoothstep(vec2(0.14, 0.3) - fw, vec2(0.14, 0.3) + fw, f);
+          vec2 hi = 1.0 - smoothstep(vec2(0.86, 0.78) - fw, vec2(0.86, 0.78) + fw, f);
+          float win = lo.x * hi.x * lo.y * hi.y;
+          vec2 id = floor(cell);
+          float rnd = hash21(id + seed);
+          float floorOn = step(0.32, hash21(vec2(id.y, seed + 2.0)));
+          // The music lights the tower from the ground up; a few windows stay on whatever it does.
+          float reach = smoothstep(vLevel + 0.1, vLevel - 0.12, vLocal.y);
+          float lit = step(0.42, rnd) * floorOn * reach + step(0.93, rnd);
+          float glow = min(lit, 1.0) * (0.35 + 0.65 * hash21(id * 1.7 + seed));
+          // Far away single windows blend into an even glow instead of flickering.
+          float blur = smoothstep(0.3, 0.9, max(fw.x, fw.y));
+          win = mix(win * glow, 0.16 * reach + 0.02, blur);
+          vec3 wc = mix(uA, uB, step(0.78, hash21(id.yx + seed * 1.3)) * 0.85);
+
+          vec3 r = reflect(normalize(vRel), vNW);
+          float walls = 1.0 - step(0.5, abs(vN.y));
+          float fres = pow(1.0 - clamp(dot(-normalize(vRel), vNW), 0.0, 1.0), 3.0);
+          vec3 c = uBody * (0.55 + 0.45 * max(vNW.y, 0.0)) + uBody * uSunCol * max(dot(vNW, uSun), 0.0);
+          c += skyAt(vec3(r.x, abs(r.y), r.z)) * (0.07 + 0.3 * fres) * walls * (0.4 + 0.6 * lo.y * hi.y);
+          c += wc * win * walls * 1.25;
+          // A red lamp on the mast.
+          c = mix(c, vec3(1.0, 0.1, 0.05) * (0.4 + 1.6 * step(0.5, fract(uTime * 0.45 + style))), step(1.07, vLocal.y));
+          gl_FragColor = vec4(hazed(c, vRel), 1.0);
           ${TONE}
         }`,
     });
-    const towerGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    towerGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(SLOTS * 2), 1));
-    towerGeo.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(SLOTS * 2), 1).setUsage(THREE.DynamicDrawUsage));
-    this.towers = inst(towerGeo, this.towerMat, SLOTS * 2);
   }
 
   setTheme(t: Theme) {
     const g = t.ground;
     const tu = this.terrainMat.uniforms;
-    this.terrain.visible = g.kind === 'terrain';
+    this.terrain.visible = g.kind === 'terrain' || g.kind === 'clouds';
     tu.uAmp.value = g.amp;
     tu.uScale.value = g.scale;
     tu.uTerrace.value = g.terrace;
+    tu.uSoft.value = g.kind === 'clouds' ? 1 : 0;
+    tu.uSnow.value = t.props === 'shards' ? 1 : 0;
     tu.uLow.value.set(g.low);
     tu.uHigh.value.set(g.high);
-    tu.uSunCol.value.set(t.light.sun).multiplyScalar(t.light.intensity * 0.5);
+    tu.uSunCol.value.set(t.light.sun).multiplyScalar(t.light.intensity * 0.36);
     tu.uSkyCol.value.set(t.light.sky).multiplyScalar(0.55 * t.light.fill);
-    tu.uGroundCol.value.set(t.light.ground).multiplyScalar(0.4 * t.light.fill);
-    // The far land melts into the color the sky has at the horizon.
-    tu.uHaze.value.set(t.sky.mid).add(col(t.sky.hor, 0.3));
+    tu.uGroundCol.value.set(t.light.ground).multiplyScalar(0.45 * t.light.fill);
 
     const fu = this.floorMat.uniforms;
     this.floor.visible = g.kind === 'plaza' || !!g.water;
     fu.uKind.value = g.kind === 'plaza' ? 0 : 1;
-    fu.uCol.value.set(g.kind === 'plaza' ? g.high : g.water ? g.water.color : g.low);
-    fu.uSky.value.set(t.sky.hor);
-    fu.uBg.value.set(g.kind === 'plaza' ? g.low : t.bg);
+    fu.uCol.value.set(g.water ? g.water.color : g.low);
+    fu.uLit.value.set(g.high);
+    fu.uA.value.set(t.sky.a);
+    fu.uB.value.set(t.sky.b);
+    fu.uAurora.value = t.sky.aurora;
 
-    for (const f of this.frames) f.geometry = this.frameGeos[t.frame];
+    const gate = this.gate(t.frame);
+    for (const f of this.frames) {
+      f.body.geometry = gate.body;
+      f.glow.geometry = gate.glow;
+    }
+    this.frameMat.color.set(t.rock);
+    const metal = t.frame === 'ring' || t.frame === 'gantry';
+    this.frameMat.metalness = metal ? 0.55 : 0.05;
+    this.frameMat.roughness = metal ? 0.42 : t.frame === 'ice' ? 0.18 : 0.85;
+    if (t.frame === 'halo') this.frameMat.color.set('#f4f0f4');
+    if (t.frame === 'ring') this.frameMat.color.set('#4a4c68');
     this.lightColor.set(t.lanes[0]);
     this.rock.set(t.rock);
-    this.spires.visible = t.props === 'spires';
-    this.shards.visible = t.props === 'shards';
-    this.asteroids.visible = t.props === 'asteroids';
-    this.towers.visible = t.props === 'towers';
+    for (const [k, p] of Object.entries(this.props)) {
+      p.near.visible = k === t.props;
+      if (p.far) p.far.visible = k === t.props;
+    }
     const wu = this.towerMat.uniforms;
     wu.uBody.value.set(t.rock);
     wu.uA.value.set(t.sky.a);
     wu.uB.value.set(t.sky.b);
-    wu.uSky.value.set(t.light.sky);
+    wu.uSunCol.value.set(t.light.sun).multiplyScalar(t.light.intensity * 0.36);
     this.baseY = null;
   }
 
@@ -375,7 +486,6 @@ export class Scenery implements Part {
     const t = sp.theme;
     const cam = this.camera.position;
     const lk = sp.lights;
-    const range = sp.far;
     const g = t.ground;
 
     // The land sits well below the road and follows its height slowly, so hills still feel like hills.
@@ -386,7 +496,7 @@ export class Scenery implements Part {
     // The valley turns with the road, slowly: mountains must not jump when the road bends.
     this.heading = lerp(this.heading, ahead.hd, damp(0.6, dt));
 
-    if (g.kind === 'terrain') {
+    if (this.terrain.visible) {
       // The mesh follows the ship in whole cells, so the facets never swim.
       const sx = Math.round(sp.O.x / CELL) * CELL;
       const sz = Math.round(sp.O.z / CELL) * CELL;
@@ -398,80 +508,78 @@ export class Scenery implements Part {
       const inv = 1 / Math.sqrt(1 + this.heading * this.heading);
       tu.uDir.value.set(this.heading * inv, -inv);
       tu.uPulse.value = st.lvl.low * lk;
+      tu.uTime.value = sp.time;
     }
     if (this.floor.visible) {
-      const y = g.kind === 'plaza' ? baseRel + 4 : baseRel + (g.water ? g.water.level * g.amp : 0);
+      const y = g.kind === 'plaza' ? baseRel - 2 : baseRel + (g.water ? g.water.level * g.amp : 0);
       this.floor.position.set(cam.x, y, cam.z);
       const fu = this.floorMat.uniforms;
-      const period = g.kind === 'plaza' ? 8 : 4096;
+      const period = g.kind === 'plaza' ? FCELL * 64 : 4096;
       fu.uOff.value.set(sp.O.x % period, sp.O.z % period);
       fu.uPulse.value = st.lvl.low * 0.6 * lk;
       fu.uTime.value = sp.time;
     }
+    this.towerMat.uniforms.uTime.value = sp.time;
 
-    // Arches stand still in the world every FRAME_GAP; you fly through them.
-    // The twist is a smooth wave along the row, so nothing snaps when the music changes.
+    // Gates stand still in the world every FRAME_GAP; you fly through them. The beat runs through their lights.
     this.kick = Math.max(0, this.kick - dt * 3);
-    this.kickS = lerp(this.kickS, this.kick, damp(14, dt));
-    this.twist += dt * (0.22 + st.drop * 0.5);
-    this.twistAmp = lerp(this.twistAmp, 0.03 + st.drop * 0.14, damp(1.2, dt));
-    const show = st.opts.rings;
-    // Painted in the color of the last beat; the light inside only lifts it a little, so the beams keep their shading.
+    this.kickS = lerp(this.kickS, this.kick, damp(16, dt));
     this.framePaint.lerp(this.lightColor, damp(3, dt));
-    this.frameMat.color.copy(this.frameBase).lerp(this.framePaint, 0.5);
-    this.frameMat.emissive.copy(this.framePaint).multiplyScalar((0.04 + this.kickS * 0.4 + st.lvl.low * 0.08) * lk);
-    const first = Math.floor(sp.dNow / FRAME_GAP) + 1;
+    const show = st.opts.rings;
+    const first = Math.floor(sp.dNow / FRAME_GAP);
     for (let i = 0; i < FRAMES; i++) {
-      const frame = this.frames[i];
+      const f = this.frames[i];
       const d = (first + i) * FRAME_GAP;
-      // New arches grow in at the far end instead of popping up.
-      const appear = clamp((sp.dNow + range - d) / 6, 0, 1);
+      // New gates rise out of the ground at the far end instead of popping up.
+      const appear = clamp((sp.dNow + sp.far * 1.05 - d) / 7, 0, 1);
       sp.atD(d, this.s);
-      // No arches over a glide, and the tunnel has its own rings.
-      frame.visible = show && appear > 0 && this.s.gp < 0.5 && this.s.tn < 0.3;
-      if (!frame.visible) continue;
-      sp.place(this.s, 0, 0, frame.position);
-      sp.orient(this.s, frame.quaternion);
-      frame.rotateZ(Math.sin(this.twist + (first + i) * 0.45) * this.twistAmp);
-      frame.scale.setScalar(0.35 + 0.65 * ease(appear));
+      // No gates over a glide, and the tunnel has its own rings.
+      f.group.visible = show && appear > 0 && this.s.gp < 0.5 && this.s.tn < 0.3;
+      if (!f.group.visible) continue;
+      const hoop = t.frame === 'ring' || t.frame === 'halo';
+      sp.place(this.s, 0, hoop ? 0 : (ease(appear) - 1) * 22, f.group.position);
+      sp.orient(this.s, f.group.quaternion);
+      if (hoop) f.group.rotateZ(sp.time * 0.06 * ((first + i) % 2 ? 1 : -1) + (first + i));
+      f.group.scale.setScalar(hoop ? 0.2 + 0.8 * ease(appear) : 1);
+      f.mat.color.copy(this.framePaint).multiplyScalar(0.55 + (this.kickS * 1.9 + st.lvl.low * 0.3 + sp.flow * 0.35) * lk);
     }
 
-    // Beams: long lights on both sides that sweep slowly and flash with the bands.
+    // Beams: long soft lights on both sides that sweep slowly and flash with the bands. More of them the longer the combo.
     for (let i = 0; i < 8; i++) {
       const beam = this.lasers[i];
       const side = i < 4 ? -1 : 1;
       const k = i % 4;
       this.laserFlash[i] = Math.max(0, this.laserFlash[i] - dt * 2.2);
       const m = this.laserMats[i];
-      m.opacity = clamp(((idle ? 0.06 : 0.0) + this.laserFlash[i] * 0.6 + st.drop * 0.08) * lk, 0, 1);
+      m.opacity = clamp(((idle ? 0.05 : 0.0) + this.laserFlash[i] * (0.12 + sp.flow * 0.3) + st.drop * 0.06) * lk, 0, 1);
       beam.visible = m.opacity > 0.004;
       if (!beam.visible) continue;
-      beam.position.set(cam.x + side * (16 + k * 7), cam.y - 8, cam.z - 90 - k * 35);
+      beam.position.set(cam.x + side * (20 + k * 9), cam.y - 10, cam.z - 90 - k * 35);
       const sweep = Math.sin(sp.time * (0.4 + k * 0.13) + k + (side > 0 ? 1.5 : 0)) * 0.35;
       beam.rotation.set(-0.25, 0, side * (0.35 + k * 0.12) + sweep);
       if (i % 2) m.color.copy(this.lightColor);
       else m.color.set(t.lanes[(k + 1) % 3]);
     }
 
-    this.updateProps(range);
+    this.updateProps(sp.far);
+    this.updateFar(baseRel);
   }
 
   private updateProps(range: number) {
     const { sp } = this;
     const st = sp.state;
-    const t = sp.theme;
+    const kind = sp.theme.props;
     const d = this.dummy;
-    const kind = t.props;
-    const gap = kind === 'towers' ? 4.5 : kind === 'asteroids' ? 4 : 5.5;
+    const gap = kind === 'towers' ? 6 : kind === 'asteroids' ? 4 : 5.5;
     const first = Math.floor((sp.dNow - 6) / gap) + 1;
-    const mesh = kind === 'spires' ? this.spires : kind === 'shards' ? this.shards : kind === 'asteroids' ? this.asteroids : this.towers;
-    const seedAttr = this.towers.geometry.attributes.aSeed as THREE.InstancedBufferAttribute;
-    const levelAttr = this.towers.geometry.attributes.aLevel as THREE.InstancedBufferAttribute;
+    const mesh = this.props[kind].near;
+    const seedAttr = mesh.geometry.attributes.aSeed as THREE.InstancedBufferAttribute | undefined;
+    const levelAttr = mesh.geometry.attributes.aLevel as THREE.InstancedBufferAttribute | undefined;
     for (let i = 0; i < SLOTS; i++) {
       const k = first + i;
       const dist = k * gap;
       // Everything rises (or grows) into place as the road reaches it.
-      const rise = ease(clamp((sp.dNow + range - dist) / 7, 0, 1));
+      const rise = ease(clamp((sp.dNow + range * 1.15 - dist) / 9, 0, 1));
       sp.ground(sp.atD(dist, this.s));
       const yaw = -Math.atan(this.s.hd);
       for (let side = 0; side < 2; side++) {
@@ -481,37 +589,37 @@ export class Scenery implements Part {
         const h3 = hash(k * 2 + side + 0.25);
         const sign = side ? 1 : -1;
         const bar = st.bars[Math.floor(h2 * 31.99)];
-        if (kind === 'spires') {
-          const w = 1.1 + h1 * 2.1;
+        if (kind === 'spires' || kind === 'stacks') {
+          const w = 1.3 + h1 * 2.6;
           // Most are low stumps under the road; a few stand tall, further out.
-          const top = -8 + h3 * h3 * h3 * 22;
-          sp.place(this.s, sign * (HALF_W + 4.5 + w + h2 * 9 + Math.max(0, top) * 0.9), -DEPTH, d.position);
+          const top = -7 + h3 * h3 * h3 * 19;
+          sp.place(this.s, sign * (HALF_W + 7.5 + w + h2 * 14 + Math.max(0, top) * 1.1), -DEPTH, d.position);
           d.rotation.set(0, h1 * 6, 0);
           d.scale.set(w, Math.max(0.001, (DEPTH + top) * rise), w);
-          this.tmpColor.copy(this.rock).multiplyScalar(0.7 + h2 * 0.6);
+          this.tmpColor.copy(this.rock).multiplyScalar(0.85 + h2 * 0.35);
         } else if (kind === 'shards') {
-          const w = 0.45 + h1 * 0.9;
-          const top = 0.5 + h3 * 10;
-          sp.place(this.s, sign * (HALF_W + 3.5 + h2 * 12), -DEPTH, d.position);
+          const w = 0.7 + h1 * 1.1;
+          const top = -4 + h3 * h3 * 13;
+          sp.place(this.s, sign * (HALF_W + 6 + h2 * 15 + Math.max(0, top) * 0.5), -DEPTH, d.position);
           // Always leaning away from the road.
-          d.rotation.set((h1 - 0.5) * 0.3, h2 * 6, -sign * (0.03 + h3 * 0.16));
-          d.scale.set(w, Math.max(0.001, (DEPTH + top) * rise * (1 + bar * 0.05)), w);
-          this.tmpColor.copy(this.rock).multiplyScalar(0.75 + h2 * 0.5);
+          d.rotation.set((h1 - 0.5) * 0.2, h2 * 6, -sign * (0.02 + h3 * 0.14));
+          d.scale.set(w, Math.max(0.001, (DEPTH + top) * rise * (1 + bar * 0.04)), w);
+          this.tmpColor.copy(this.rock).multiplyScalar(0.8 + h2 * 0.4);
         } else if (kind === 'asteroids') {
-          const size = 0.35 + h1 * h1 * 1.9;
-          sp.place(this.s, sign * (HALF_W + 2.6 + size + h2 * 13), -5 + h3 * 13 + Math.sin(sp.time * 0.4 + k) * 0.3, d.position);
-          d.rotation.set(sp.time * (0.1 + h1 * 0.3) + k, sp.time * (0.15 + h2 * 0.25) + h1 * 6, h3 * 6);
+          const size = 0.25 + h1 * h1 * 1.7;
+          sp.place(this.s, sign * (HALF_W + 4.2 + size + h2 * 15), -6 + h3 * 14 + Math.sin(sp.time * 0.4 + k) * 0.3, d.position);
+          d.rotation.set(sp.time * (0.05 + h1 * 0.2) + k, sp.time * (0.08 + h2 * 0.16) + h1 * 6, h3 * 6);
           const s = Math.max(0.001, size * rise);
-          d.scale.set(s * (0.7 + h2 * 0.6), s * (0.6 + h3 * 0.5), s);
-          this.tmpColor.copy(this.rock).multiplyScalar(0.6 + h3 * 0.7);
+          d.scale.set(s * (0.8 + h2 * 0.6), s * (0.7 + h3 * 0.4), s);
+          this.tmpColor.copy(this.rock).multiplyScalar(0.7 + h3 * 0.6);
         } else {
-          const w = 1.6 + h1 * 2.2;
-          const height = 5 + h1 * h1 * 16;
-          sp.place(this.s, sign * (6.5 + h2 * 8 + w / 2), -9, d.position);
+          const w = 3 + h1 * 3;
+          const height = 3 + h1 * h3 * 22;
+          sp.place(this.s, sign * (11 + h2 * 9 + w / 2), -14, d.position);
           d.rotation.set(0, yaw, 0);
-          d.scale.set(w, Math.max(0.001, (height + 9) * rise), w);
-          seedAttr.setX(idx, Math.floor(h1 * 900) * 2 + side);
-          levelAttr.setX(idx, 0.25 + bar * 0.75);
+          d.scale.set(w, Math.max(0.001, (height + 14) * rise), w * (0.8 + h3 * 0.5));
+          seedAttr!.setX(idx, Math.floor(h1 * 900) * 2 + side);
+          levelAttr!.setX(idx, 0.3 + bar * 0.8);
         }
         d.updateMatrix();
         mesh.setMatrixAt(idx, d.matrix);
@@ -519,7 +627,74 @@ export class Scenery implements Part {
       }
     }
     mesh.instanceMatrix.needsUpdate = true;
-    if (kind === 'towers') seedAttr.needsUpdate = levelAttr.needsUpdate = true;
+    if (seedAttr) seedAttr.needsUpdate = levelAttr!.needsUpdate = true;
+    else if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** The far field stands still in the world: towers, rocks or asteroids out to where the air takes them. */
+  private updateFar(baseRel: number) {
+    const { sp } = this;
+    const kind = sp.theme.props;
+    const mesh = this.props[kind].far;
+    if (!mesh) return;
+    const st = sp.state;
+    const d = this.dummy;
+    const seedAttr = mesh.geometry.attributes.aSeed as THREE.InstancedBufferAttribute | undefined;
+    const levelAttr = mesh.geometry.attributes.aLevel as THREE.InstancedBufferAttribute | undefined;
+    const cx = Math.round(sp.O.x / FCELL);
+    const cz = Math.round(sp.O.z / FCELL);
+    const inv = 1 / Math.sqrt(1 + this.heading * this.heading);
+    const dx = this.heading * inv;
+    const dz = -inv;
+    let idx = 0;
+    for (let i = -FRAD; i <= FRAD; i++) {
+      for (let j = -FRAD; j <= FRAD; j++, idx++) {
+        const gx = cx + i;
+        const gz = cz + j;
+        const seed = gx * 57.3 + gz * 131.9;
+        const h1 = hash(seed);
+        const h2 = hash(seed + 0.31);
+        const h3 = hash(seed + 0.67);
+        // Towers keep to their blocks, rocks are scattered.
+        const loose = kind === 'towers' ? 0.12 : 0.8;
+        const x = (gx + (h2 - 0.5) * loose) * FCELL - sp.O.x;
+        const z = (gz + (h3 - 0.5) * loose) * FCELL - sp.O.z;
+        const side = Math.abs(x * dz - z * dx);
+        const r = Math.hypot(x, z) / (FRAD * FCELL);
+        // Nothing stands in the road's way, and the edge of the field grows in out of the haze.
+        const k = ease(clamp((side - 22) / 20, 0, 1)) * ease(clamp((1 - r) * 6, 0, 1));
+        if (k <= 0.001) d.scale.setScalar(0);
+        else if (kind === 'towers') {
+          const w = 9 + h1 * 7;
+          const tall = 14 + h2 * 22 + h3 * h3 * h3 * h3 * 60;
+          d.position.set(x, baseRel - 2, z);
+          d.rotation.set(0, 0, 0);
+          d.scale.set(w, tall * k, 9 + h3 * 7);
+          seedAttr!.setX(idx, Math.floor(h1 * 1900));
+          levelAttr!.setX(idx, 0.35 + st.bars[Math.floor(h2 * 31.99)] * 0.75);
+        } else if (kind === 'asteroids') {
+          const s = (1 + h1 * h1 * h1 * 9) * k;
+          d.position.set(x, baseRel - 26 + h2 * 90, z);
+          d.rotation.set(sp.time * 0.03 + h1 * 6, h2 * 6, h3 * 6);
+          d.scale.set(s, s * 0.8, s * 1.15);
+          this.tmpColor.copy(this.rock).multiplyScalar(0.7 + h3 * 0.5);
+          mesh.setColorAt(idx, this.tmpColor);
+        } else {
+          // Rock stacks out of the clouds: only in some cells, and a few of them huge.
+          const on = h1 > 0.55 ? 1 : 0;
+          const w = 5 + h2 * 9;
+          d.position.set(x, baseRel - 6, z);
+          d.rotation.set(0, h3 * 6, 0);
+          d.scale.set(w * on, (14 + h3 * h3 * 46) * k * on, w * on);
+          this.tmpColor.copy(this.rock).multiplyScalar(0.9 + h3 * 0.25);
+          mesh.setColorAt(idx, this.tmpColor);
+        }
+        d.updateMatrix();
+        mesh.setMatrixAt(idx, d.matrix);
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (seedAttr) seedAttr.needsUpdate = levelAttr!.needsUpdate = true;
     else if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 }

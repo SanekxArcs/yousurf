@@ -1,6 +1,7 @@
 /** Procedural assets for the 3D world: environment map, textures, geometries. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { AIR, air } from './air';
 import type { Theme } from './themes';
 
 /**
@@ -13,32 +14,26 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer, theme: Theme): TH
     new THREE.SphereGeometry(10, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
-      uniforms: {
-        uTop: { value: new THREE.Color(theme.sky.top) },
-        uMid: { value: new THREE.Color(theme.sky.mid) },
-        uHor: { value: new THREE.Color(theme.sky.hor) },
-        uBody: { value: new THREE.Color(theme.body.a) },
-        uLow: { value: new THREE.Color(theme.bg) },
-      },
+      uniforms: { ...air, uLow: { value: new THREE.Color(theme.light.ground) } },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uTop, uMid, uHor, uBody, uLow;
+        uniform vec3 uLow;
         varying vec3 vDir;
+        ${AIR}
         void main() {
-          float y = vDir.y;
-          vec3 c = y > 0.0 ? mix(uMid * 2.0, uTop * 3.0, smoothstep(0.0, 0.7, y)) : mix(uMid, uLow, smoothstep(0.0, 0.3, -y));
-          c += uHor * 1.6 * exp(-abs(y) * 18.0);
-          float body = smoothstep(0.86, 0.9, dot(vDir, normalize(vec3(0.0, 0.12, -1.0))));
-          c += uBody * 3.0 * body;
+          vec3 d = normalize(vDir);
+          vec3 c = skyAt(d) * 1.25;
+          c = mix(c, uLow * 0.55, smoothstep(0.02, -0.25, d.y));
+          c += aGlow * pow(max(dot(d, aBody), 0.0), 60.0) * 5.0;
           gl_FragColor = vec4(c, 1.0);
         }`,
     })
   );
   scene.add(sky);
   // Soft light panels above and behind: long bright reflections on the ship and the orbs.
-  const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 4, 4.5), side: THREE.DoubleSide });
+  const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.6), side: THREE.DoubleSide });
   for (const [x, y, z, w, h] of [
     [-4, 6, 2, 6, 1.2],
     [4, 5, 3, 3, 1.5],
@@ -70,17 +65,6 @@ export function radialTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,2
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
-}
-
-/** A square arch of four beams, centered on the road, w x h, bottom at y0. */
-export function frameGeometry(w: number, h: number, bar: number, y0: number): THREE.BufferGeometry {
-  const parts = [
-    new THREE.BoxGeometry(w, bar, bar).translate(0, y0 + h, 0),
-    new THREE.BoxGeometry(w, bar, bar).translate(0, y0, 0),
-    new THREE.BoxGeometry(bar, h, bar).translate(-w / 2, y0 + h / 2, 0),
-    new THREE.BoxGeometry(bar, h, bar).translate(w / 2, y0 + h / 2, 0),
-  ];
-  return mergeGeometries(parts)!;
 }
 
 type P3 = [number, number, number];
@@ -145,6 +129,8 @@ export const HULLS: Record<string, HullSpec> = {
 export interface ShipParts {
   /** The painted metal. */
   body: THREE.BufferGeometry;
+  /** Dark metal: belly, intakes, nozzles, leading edges. */
+  trim: THREE.BufferGeometry;
   /** Exhausts and wing-tip lights. */
   glow: THREE.BufferGeometry;
   /** Cockpit glass. */
@@ -155,102 +141,144 @@ export interface ShipParts {
   exhaust: P3;
 }
 
-/** Low-poly ship: a spindle hull, wings, fins and engines, built from a hull spec. */
+/** Skin over a row of six-sided sections from nose to tail; the lower faces go to `under`. */
+function loft(rows: { z: number; w: number; top: number; low: number; y?: number }[], over: P3[], under: P3[]) {
+  const ring = (r: (typeof rows)[number]): P3[] => {
+    const y = r.y ?? 0.02;
+    return [
+      [-r.w * 0.42, y + r.top, r.z], [r.w * 0.42, y + r.top, r.z], [r.w, y, r.z],
+      [r.w * 0.5, y - r.low, r.z], [-r.w * 0.5, y - r.low, r.z], [-r.w, y, r.z],
+    ];
+  };
+  for (let i = 0; i < rows.length - 1; i++) {
+    const a = ring(rows[i]);
+    const b = ring(rows[i + 1]);
+    for (let k = 0; k < 6; k++) {
+      const n = (k + 1) % 6;
+      (k >= 2 && k <= 4 ? under : over).push(...quad(a[k], a[n], b[n], b[k]));
+    }
+  }
+  const e = ring(rows[rows.length - 1]);
+  under.push(...quad(e[0], e[1], e[2], e[5]), ...quad(e[2], e[3], e[4], e[5]));
+}
+
+/** Low-poly ship: a lofted hull with a dark belly, wings, fins, intakes and engines, built from a hull spec. */
 export function shipGeometry(kind = 'dart'): ShipParts {
   const h = HULLS[kind] || HULLS.dart;
   const w = h.width;
-  const N: P3 = [0, 0.02, h.nose];
-  const P: P3 = [0, h.peak, -0.05];
-  const B: P3 = [0, -0.07, -0.05];
-  const Sl: P3 = [-w, 0.02, 0];
-  const Sr: P3 = [w, 0.02, 0];
-  const Tt: P3 = [0, h.peak * 0.56, h.tail];
-  const Tb: P3 = [0, -0.04, h.tail - 0.04];
-  const Tl: P3 = [-w * 0.7, 0.02, h.tail - 0.02];
-  const Tr: P3 = [w * 0.7, 0.02, h.tail - 0.02];
-  const hull: P3[] = [
-    N, Sl, P, N, P, Sr, N, B, Sl, N, Sr, B,
-    P, Sl, Tl, P, Tl, Tt, P, Tt, Tr, P, Tr, Sr,
-    B, Tl, Sl, B, Tb, Tl, B, Tr, Tb, B, Sr, Tr,
-    Tt, Tl, Tb, Tt, Tb, Tr,
-  ];
-  const parts: THREE.BufferGeometry[] = [facets(hull)];
+  const over: P3[] = [];
+  const under: P3[] = [];
+  const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+  const at = (k: number) => mix(h.nose, h.tail, k);
+  loft(
+    [
+      { z: at(0), w: 0.012, top: 0.006, low: 0.006, y: 0.005 },
+      { z: at(0.2), w: w * 0.34, top: h.peak * 0.32, low: 0.022, y: 0.01 },
+      { z: at(0.46), w: w * 0.72, top: h.peak * 0.7, low: 0.045 },
+      { z: at(0.7), w, top: h.peak * 0.92, low: 0.06 },
+      { z: at(0.9), w: w * 0.86, top: h.peak * 0.74, low: 0.055 },
+      { z: at(1), w: w * 0.62, top: h.peak * 0.5, low: 0.035 },
+    ],
+    over,
+    under
+  );
+  const trim: THREE.BufferGeometry[] = [];
   const glow: THREE.BufferGeometry[] = [];
   const meter: THREE.BufferGeometry[] = [];
   const g = h.wing;
-  const mix = (a: number, b: number, k: number) => a + (b - a) * k;
   for (const s of [-1, 1]) {
-    // Wing: a blade, thick at the root and thin at the tip.
-    const rf: P3 = [s * (w - 0.03), 0.03, g.rootF];
-    const rb: P3 = [s * (w - 0.05), 0.03, g.rootB];
-    const tf: P3 = [s * g.span, -0.01, g.tipF];
-    const tb: P3 = [s * (g.span + 0.03), -0.01, g.tipB];
+    // Wing: a blade, thick at the root and thin at the tip, with a dark leading edge.
+    const rf: P3 = [s * (w * 0.8), 0.035, g.rootF];
+    const rb: P3 = [s * (w * 0.75), 0.035, g.rootB];
+    const tf: P3 = [s * g.span, -0.015, g.tipF];
+    const tb: P3 = [s * (g.span + 0.02), -0.015, g.tipB];
     const low = (p: P3, d: number): P3 => [p[0], p[1] - d, p[2]];
-    const wing: P3[] = [
-      ...quad(rf, tf, tb, rb),
-      ...quad(low(rf, 0.05), low(tf, 0.015), low(tb, 0.015), low(rb, 0.05)),
-      ...quad(rf, tf, low(tf, 0.015), low(rf, 0.05)),
-      ...quad(rb, tb, low(tb, 0.015), low(rb, 0.05)),
-    ];
-    if (g.winglet > 0) wing.push(tf, tb, [s * (g.span + 0.06), g.winglet, g.tipB + 0.05]);
-    parts.push(facets(wing));
-    glow.push(plain(new THREE.BoxGeometry(0.018, 0.018, g.tipB - g.tipF)).translate(s * (g.span + 0.02), -0.005, (g.tipF + g.tipB) / 2));
+    const fwd = (p: P3, d: number): P3 => [p[0], p[1] - 0.008, p[2] - d];
+    over.push(...quad(rf, tf, tb, rb));
+    under.push(...quad(low(rf, 0.05), low(tf, 0.014), low(tb, 0.014), low(rb, 0.05)));
+    under.push(...quad(rf, tf, fwd(tf, 0.02), fwd(rf, 0.05)), ...quad(fwd(rf, 0.05), fwd(tf, 0.02), low(tf, 0.014), low(rf, 0.05)));
+    under.push(...quad(rb, tb, low(tb, 0.014), low(rb, 0.05)));
+    if (g.winglet > 0) {
+      const x = s * g.span;
+      over.push(...quad([x, -0.015, g.tipF], [x + s * 0.02, -0.015, g.tipB], [x + s * 0.075, g.winglet, g.tipB + 0.07], [x + s * 0.06, g.winglet, g.tipB - 0.02]));
+    }
+    glow.push(plain(new THREE.BoxGeometry(0.014, 0.014, g.tipB - g.tipF + 0.02)).translate(s * (g.span + 0.012), -0.015, (g.tipF + g.tipB) / 2));
+    // Intakes on the shoulders.
+    trim.push(plain(new THREE.BoxGeometry(w * 0.42, 0.055, 0.2)).translate(s * w * 0.92, 0.045, mix(h.nose, h.tail, 0.72)));
     if (h.engines > 0) {
       // Engine under the wing root, wider at the exhaust.
-      parts.push(plain(new THREE.CylinderGeometry(0.062, 0.04, 0.32, 6).rotateX(Math.PI / 2)).translate(s * h.engines, -0.03, 0.2));
-      glow.push(plain(new THREE.CircleGeometry(0.05, 6)).translate(s * h.engines, -0.03, 0.362));
+      over.push(...tris(new THREE.CylinderGeometry(0.052, 0.034, 0.3, 8).rotateX(Math.PI / 2).translate(s * h.engines, -0.02, 0.17)));
+      trim.push(plain(new THREE.CylinderGeometry(0.06, 0.054, 0.07, 8, 1, true).rotateX(Math.PI / 2)).translate(s * h.engines, -0.02, 0.35));
+      glow.push(plain(new THREE.CircleGeometry(0.047, 8)).translate(s * h.engines, -0.02, 0.352));
     }
     if (h.fins === 'two') {
       const x = s * w * 0.62;
-      parts.push(facets([[x, 0.05, 0.06], [x, 0.04, h.tail - 0.02], [x + s * 0.13, 0.25, h.tail + 0.08]]));
+      const z = h.tail;
+      over.push(...quad([x, 0.05, z - 0.3], [x, 0.04, z - 0.02], [x + s * 0.1, 0.23, z + 0.08], [x + s * 0.09, 0.22, z - 0.03]));
     }
   }
-  // Combo meter: five light bars along each wing, a little behind the middle of it, filling from the body outwards.
-  const bar = new THREE.BoxGeometry(1, 0.012, 0.05);
+  // Combo meter: a strip of ten lights along the back edge of the wings, filling from the body outwards.
+  const bar = new THREE.BoxGeometry(1, 0.01, 0.022);
   for (let i = 0; i < 10; i++) {
     const s = i % 2 ? 1 : -1;
     const k = (Math.floor(i / 2) + 0.5) / 5;
-    const x0 = w + 0.03;
-    const x1 = g.span - 0.05;
-    const z0 = mix(g.rootF, g.rootB, 0.66);
-    const z1 = mix(g.tipF, g.tipB, 0.6);
+    const x0 = w + 0.015;
+    const x1 = g.span - 0.02;
+    const z0 = mix(g.rootF, g.rootB, 0.84);
+    const z1 = mix(g.tipF, g.tipB, 0.8);
     const len = Math.hypot(x1 - x0, z1 - z0) / 5;
     meter.push(
       bar
         .clone()
-        .scale(len * 0.72, 1, 1)
+        .scale(len * 0.86, 1, 1)
         .rotateY(-s * Math.atan2(z1 - z0, x1 - x0))
-        .translate(s * mix(x0, x1, k), mix(0.038, 0.0, k), mix(z0, z1, k))
+        .translate(s * mix(x0, x1, k), mix(0.036, -0.01, k), mix(z0, z1, k))
     );
   }
   let exhaust: P3 = [0, 0.03, h.tail + 0.01];
-  if (h.engines > 0) {
-    glow.push(plain(new THREE.CircleGeometry(0.04, 6)).translate(0, 0.025, h.tail + 0.005));
-  } else {
+  if (h.engines > 0) glow.push(plain(new THREE.CircleGeometry(0.03, 6)).translate(0, 0.03, h.tail + 0.005));
+  else {
     // One big engine in the tail.
-    parts.push(plain(new THREE.CylinderGeometry(0.1, 0.07, 0.3, 6).rotateX(Math.PI / 2)).translate(0, 0, h.tail - 0.1));
-    glow.push(plain(new THREE.CircleGeometry(0.085, 6)).translate(0, 0, h.tail + 0.052));
-    exhaust = [0, 0, h.tail + 0.06];
+    over.push(...tris(new THREE.CylinderGeometry(0.095, 0.07, 0.3, 8).rotateX(Math.PI / 2).translate(0, 0.01, h.tail - 0.1)));
+    trim.push(plain(new THREE.CylinderGeometry(0.105, 0.097, 0.09, 8, 1, true).rotateX(Math.PI / 2)).translate(0, 0.01, h.tail + 0.08));
+    glow.push(plain(new THREE.CircleGeometry(0.086, 8)).translate(0, 0.01, h.tail + 0.054));
+    exhaust = [0, 0.01, h.tail + 0.08];
   }
-  if (h.fins === 'one') parts.push(facets([[0, h.peak * 0.75, 0.06], [0, h.peak * 0.56, h.tail], [0, 0.31, h.tail + 0.08]]));
-  // Canopy: a small glass wedge on the spine.
-  const cz = h.nose * 0.5;
-  const canopy = facets([
-    [0, h.peak * 0.72, cz], [-0.065, h.peak * 0.62, -0.1], [0, h.peak + 0.04, -0.08],
-    [0, h.peak * 0.72, cz], [0, h.peak + 0.04, -0.08], [0.065, h.peak * 0.62, -0.1],
-    [-0.065, h.peak * 0.62, -0.1], [0.065, h.peak * 0.62, -0.1], [0, h.peak + 0.04, -0.08],
-  ]);
-  return { body: mergeGeometries(parts)!, glow: mergeGeometries(glow)!, canopy, meter, exhaust };
+  if (h.fins === 'one') {
+    const z = h.tail;
+    for (const s of [-1, 1]) over.push(...quad([s * 0.014, h.peak * 0.7, z - 0.3], [s * 0.012, h.peak * 0.45, z], [0, 0.29, z + 0.1], [0, 0.28, z - 0.02]));
+  }
+  // Canopy: a long glass drop on the spine.
+  const glass: P3[] = [];
+  const cz = (k: number) => mix(at(0.26), at(0.72), k);
+  loft(
+    [
+      { z: cz(0), w: 0.008, top: 0.004, low: 0, y: h.peak * 0.45 },
+      { z: cz(0.35), w: w * 0.36, top: 0.05, low: 0, y: h.peak * 0.62 },
+      { z: cz(0.65), w: w * 0.42, top: 0.055, low: 0, y: h.peak * 0.82 },
+      { z: cz(1), w: 0.02, top: 0.012, low: 0, y: h.peak * 0.95 },
+    ],
+    glass,
+    glass
+  );
+  trim.push(facets(under));
+  return { body: facets(over), trim: mergeGeometries(trim)!, glow: mergeGeometries(glow)!, canopy: facets(glass), meter, exhaust };
+}
+
+/** The triangles of a built-in geometry as loose points. */
+function tris(g: THREE.BufferGeometry): P3[] {
+  const p = g.toNonIndexed().attributes.position;
+  return Array.from({ length: p.count }, (_, i): P3 => [p.getX(i), p.getY(i), p.getZ(i)]);
 }
 
 /** Paint for the hull: color and how metallic it is. */
 export const PAINTS: Record<string, { name: string; color: string; metal: number; rough: number }> = {
-  steel: { name: 'Steel', color: '#8d96ab', metal: 0.4, rough: 0.5 },
-  pearl: { name: 'Pearl', color: '#c2c7d2', metal: 0.15, rough: 0.5 },
-  graphite: { name: 'Graphite', color: '#2b2f3a', metal: 0.55, rough: 0.4 },
-  ember: { name: 'Ember', color: '#c9382f', metal: 0.3, rough: 0.45 },
-  cobalt: { name: 'Cobalt', color: '#2b62d9', metal: 0.3, rough: 0.45 },
-  gold: { name: 'Gold', color: '#a47422', metal: 0.6, rough: 0.48 },
+  steel: { name: 'Steel', color: '#98a4bd', metal: 0.45, rough: 0.38 },
+  pearl: { name: 'Pearl', color: '#e4e6ee', metal: 0.05, rough: 0.34 },
+  graphite: { name: 'Graphite', color: '#2a2f3c', metal: 0.6, rough: 0.34 },
+  ember: { name: 'Ember', color: '#e0402c', metal: 0.1, rough: 0.36 },
+  cobalt: { name: 'Cobalt', color: '#2460e6', metal: 0.1, rough: 0.36 },
+  gold: { name: 'Gold', color: '#d9a23a', metal: 0.75, rough: 0.34 },
 };
 
 /** Color of the ship's lights: `auto` follows the last gem you caught. */

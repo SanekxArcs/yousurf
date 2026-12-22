@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AIR_Y, ORB_Y, clamp, damp, lerp } from '../game/config';
+import { hazy } from './air';
 import { easeOutBack, radialTexture } from './assets';
 import { fresh, type Part, type Space, col } from './space';
 import type { Theme } from './themes';
@@ -30,19 +31,20 @@ export class Notes implements Part {
 
   private gemMats: THREE.MeshPhysicalMaterial[] = [];
   private trimMats: THREE.MeshStandardMaterial[] = [];
-  private shadowMat: THREE.MeshBasicMaterial;
+  /** The light each gem throws on the road under it. */
+  private poolMats: THREE.MeshBasicMaterial[] = [];
   private gateBodyMat = new THREE.MeshStandardMaterial({ color: 0x23252f, metalness: 0.7, roughness: 0.4, flatShading: true });
   private gateTrimMat = new THREE.MeshBasicMaterial();
 
   // A diamond, a cube standing on its corner and a faceted ball: you can tell the lane by the silhouette alone.
   private gemGeos = [
-    new THREE.OctahedronGeometry(0.3).scale(1, 1.35, 1),
-    new THREE.BoxGeometry(0.4, 0.4, 0.4).rotateZ(Math.PI / 4).rotateX(Math.atan(Math.SQRT1_2)),
-    new THREE.IcosahedronGeometry(0.31, 0),
+    new THREE.OctahedronGeometry(0.32).scale(1, 1.32, 1),
+    new THREE.BoxGeometry(0.42, 0.42, 0.42).rotateZ(Math.PI / 4).rotateX(Math.atan(Math.SQRT1_2)),
+    new THREE.IcosahedronGeometry(0.33, 0),
   ];
-  private haloGeo = new THREE.TorusGeometry(0.47, 0.016, 6, 48);
-  private stemGeo = new THREE.CylinderGeometry(0.018, 0.05, 1, 6).translate(0, 0.5, 0);
-  private baseGeo = new THREE.TorusGeometry(0.3, 0.03, 6, 40).rotateX(Math.PI / 2);
+  private haloGeo = new THREE.TorusGeometry(0.49, 0.011, 6, 56);
+  private stemGeo = new THREE.CylinderGeometry(0.012, 0.022, 1, 6).translate(0, 0.5, 0);
+  private baseGeo = new THREE.TorusGeometry(0.3, 0.02, 6, 40).rotateX(Math.PI / 2);
   private shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private gateBodyGeo = new THREE.BoxGeometry(0.9, 0.56, 0.2).translate(0, 0.33, 0);
   private gateTrimGeo = mergeGeometries([
@@ -58,18 +60,20 @@ export class Notes implements Part {
     for (let i = 0; i < 3; i++) {
       // Polished stone: flat facets catch the sun and the sky, a little inner light keeps the color readable in shadow.
       this.gemMats.push(
-        new THREE.MeshPhysicalMaterial({ roughness: 0.2, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.08, flatShading: true, envMapIntensity: 1.4 })
+        hazy(new THREE.MeshPhysicalMaterial({ roughness: 0.24, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.06, flatShading: true, envMapIntensity: 0.9 }), true)
       );
       this.trimMats.push(new THREE.MeshStandardMaterial({ color: 0xf2f4ff, metalness: 0.9, roughness: 0.25 }));
     }
-    this.shadowMat = new THREE.MeshBasicMaterial({ map: radialTexture('rgba(0,0,0,1)', 'rgba(0,0,0,0)'), transparent: true, depthWrite: false, opacity: 0.6 });
+    const soft = radialTexture();
+    for (let i = 0; i < 3; i++) this.poolMats.push(new THREE.MeshBasicMaterial({ map: soft, transparent: true, depthWrite: false, opacity: 0.55, blending: THREE.AdditiveBlending }));
   }
 
   setTheme(t: Theme) {
     for (let i = 0; i < 3; i++) {
       const c = new THREE.Color(t.lanes[i]);
       this.gemMats[i].color.copy(c);
-      this.gemMats[i].emissive.copy(c).multiplyScalar(0.42);
+      this.gemMats[i].emissive.copy(c).multiplyScalar(0.3);
+      this.poolMats[i].color.copy(c);
       this.trimMats[i].emissive.copy(c).multiplyScalar(0.45);
     }
     this.gateTrimMat.color.copy(col(t.gate, 1.5));
@@ -93,12 +97,13 @@ export class Notes implements Part {
     const halo = new THREE.Mesh(this.haloGeo, this.trimMats[0]);
     const stem = new THREE.Mesh(this.stemGeo, this.trimMats[0]);
     const base = new THREE.Mesh(this.baseGeo, this.gemMats[0]);
-    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    const shadow = new THREE.Mesh(this.shadowGeo, this.poolMats[0]);
     // The ring is tilted first and then turns around the gem, like a little orbit.
     halo.rotation.order = 'YXZ';
     base.position.y = 0.04;
     shadow.position.y = 0.015;
-    shadow.renderOrder = 1;
+    shadow.renderOrder = 2;
+    gem.castShadow = true;
     group.add(gem, halo, stem, base, shadow);
     this.scene.add(group);
     return { group, gem, halo, stem, base, shadow, lf: -1 };
@@ -116,7 +121,9 @@ export class Notes implements Part {
       return g;
     }
     const group = new THREE.Group();
-    group.add(new THREE.Mesh(this.gateBodyGeo, this.gateBodyMat), new THREE.Mesh(this.gateTrimGeo, this.gateTrimMat));
+    const wall = new THREE.Mesh(this.gateBodyGeo, this.gateBodyMat);
+    wall.castShadow = true;
+    group.add(wall, new THREE.Mesh(this.gateTrimGeo, this.gateTrimMat));
     this.scene.add(group);
     return group;
   }
@@ -162,6 +169,8 @@ export class Notes implements Part {
         v.gem.position.y = y + Math.sin(sp.time * 2.2 + n.id) * 0.03;
         v.gem.rotation.y = spin;
         v.gem.scale.setScalar(k);
+        // The orbit ring marks the floating gems only: on the road the gem itself is enough.
+        v.halo.visible = n.air;
         v.halo.material = this.trimMats[n.c];
         v.halo.position.y = v.gem.position.y;
         v.halo.rotation.set(Math.PI / 2 - 0.42, -spin * 0.8, 0);
@@ -174,7 +183,8 @@ export class Notes implements Part {
           v.base.material = this.gemMats[n.c];
           v.base.scale.setScalar(k);
         }
-        v.shadow.scale.setScalar(k * (n.air ? 0.7 : 1.1));
+        v.shadow.material = this.poolMats[n.c];
+        v.shadow.scale.setScalar(k * (n.air ? 1.1 : 1.7));
         v.shadow.visible = s.gp < 0.5;
       } else {
         let g = this.gates.get(n.id);

@@ -11,6 +11,7 @@ import { GLOWS, HULLS, PAINTS } from '../render/assets';
 import { THEMES, themeById, themeForSong, type Theme } from '../render/themes';
 import { World } from '../render/world';
 import type { PadLabel } from '../render/road';
+import { loadFont } from './font';
 import { CSS } from './styles';
 
 type Song = { key: string; title: string; artist: string; art: string };
@@ -161,14 +162,14 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
           label: 'World',
           help: () => (settings.world === 'auto' ? 'A different world for every song' : themeById(settings.world).blurb),
           type: 'seg',
-          options: [['auto', 'Auto'], ...THEMES.map((t): [string, string] => [t.id, t.id === 'city' ? 'City' : t.name])],
+          options: [['auto', 'Auto'], ...THEMES.map((t): [string, string] => [t.id, ({ sunset: 'Mesas', clouds: 'Clouds', city: 'City' } as Record<string, string>)[t.id] || t.name])],
         },
         { key: 'hills', label: 'Hills', type: 'seg', options: [['off', 'Flat'], ['soft', 'Soft'], ['normal', 'Normal'], ['steep', 'Steep']] },
         { key: 'turns', label: 'Bends', help: 'How much the road swings left and right', type: 'seg', options: [['off', 'Straight'], ['soft', 'Soft'], ['normal', 'Normal'], ['strong', 'Strong']] },
         { key: 'events', label: 'Road events', help: 'Glides over quiet parts, speed rushes on drops, tunnels, rare corkscrews', type: 'toggle' },
-        { key: 'rings', label: 'Arches over the road', type: 'toggle' },
-        { key: 'lights', label: 'Light show', help: 'Light beams, arches and flashes on the beat', type: 'seg', options: [['off', 'Off'], ['calm', 'Calm'], ['full', 'Full']] },
-        { key: 'eq', label: 'Equalizer on the horizon', type: 'toggle' },
+        { key: 'rings', label: 'Gates over the road', type: 'toggle' },
+        { key: 'lights', label: 'Light show', help: 'Light beams, gates and flashes on the beat', type: 'seg', options: [['off', 'Off'], ['calm', 'Calm'], ['full', 'Full']] },
+        { key: 'eq', label: 'Equalizer along the road', type: 'toggle' },
       ],
     },
     {
@@ -179,7 +180,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         { key: 'fx', label: 'Dive effects', help: 'Wider view on drops', type: 'toggle' },
         { key: 'shake', label: 'Screen shake', type: 'toggle' },
         { key: 'hints', label: 'Hints', help: 'Level arrows, the controls line and the buttons inside the pads', type: 'toggle' },
-        { key: 'quality', label: 'Graphics', help: 'Low: softer picture without the glow pass, for slower computers', type: 'seg', options: [['high', 'High'], ['low', 'Low']] },
+        { key: 'quality', label: 'Graphics', help: 'Low: softer picture without shadows and glow, for slower computers', type: 'seg', options: [['high', 'High'], ['low', 'Low']] },
       ],
     },
     {
@@ -312,7 +313,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const faces = () => FACES[padFamily()];
   /** What to paint inside the pads: the fret buttons with a gamepad, the lane keys with the keyboard. */
   function fretLabels(): PadLabel[] | null {
-    if (watch || !settings.hints) return null;
+    if (watch || !settings.hints || !state.running) return null;
     if (lastDevice === 'pad' && curPad) return FRET_LABELS[padFamily()];
     return (['lane1', 'lane2', 'lane3'] as Action[]).map((a) => ({ text: keyOf(a), color: '#f2f2f8' }));
   }
@@ -336,15 +337,16 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const t = id === 'auto' ? null : themeById(id);
     const b = el('button', { class: 'world', 'data-world': id, title: t ? t.name : 'Auto: a different world for every song', 'aria-label': t ? t.name : 'Auto' });
     if (t) {
-      b.style.background = `linear-gradient(180deg, ${t.sky.top}, ${t.sky.mid} 55%, ${t.sky.hor})`;
-      for (const c of t.lanes) {
-        const bar = el('i');
-        bar.style.background = c;
-        b.append(bar);
-      }
+      // A tiny landscape: the sky, the body in it, the land and the road.
+      const x = 50 + t.body.side / 9;
+      const y = Math.max(20, 62 - t.body.height / 6);
+      const land = t.ground.kind === 'none' ? t.sky.mid : t.ground.kind === 'plaza' ? t.rock : t.ground.kind === 'clouds' ? t.ground.high : t.ground.water ? t.ground.low : t.ground.high;
+      b.style.background = `radial-gradient(circle at ${x}% ${y}%, ${t.body.a} 0 ${t.body.size / 24}px, transparent ${t.body.size / 24 + 1}px), linear-gradient(180deg, transparent 64%, ${land} 65%), linear-gradient(180deg, ${t.sky.top}, ${t.sky.mid} 40%, ${t.sky.hor} 66%)`;
+      b.append(el('i'));
+      (b.firstChild as HTMLElement).style.background = `linear-gradient(90deg, ${t.lanes.map((c, i) => `${c} ${i * 33.4}% ${(i + 1) * 33.4}%`).join(', ')})`;
     } else {
       const n = THEMES.length;
-      b.style.background = `linear-gradient(90deg, ${THEMES.map((x, i) => `${x.sky.hor} ${(i / n) * 100}% ${((i + 1) / n) * 100}%`).join(', ')})`;
+      b.style.background = `linear-gradient(105deg, ${THEMES.map((x, i) => `${x.id === 'cosmos' ? '#3b2f86' : x.id === 'aurora' ? '#1fa87a' : x.id === 'city' ? '#2a5282' : x.sky.hor} ${(i / n) * 100}% ${((i + 1) / n) * 100}%`).join(', ')})`;
     }
     return b;
   });
@@ -373,7 +375,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     el('button', { text: 'Close', onclick: () => closeGame() }),
   ];
   let actionSel = 0;
-  const optRow = (label: string, ...kids: Node[]) => el('div', { class: 'opt' }, el('span', { class: 'optl', text: label }), ...kids);
+  const optRow = (label: string, ...kids: Node[]) => el('div', { class: `opt${label === 'Ship' ? ' group' : ''}` }, el('span', { class: 'optl', text: label }), ...kids);
   const cycle = <K extends keyof Options>(key: K, ids: string[], d: number) => {
     const i = ids.indexOf(String(settings[key]));
     setSetting(key, ids[(i + d + ids.length) % ids.length] as Options[K]);
@@ -425,6 +427,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     actionBtns.forEach((b, j) => b.classList.toggle('sel', titleSel === TITLE_ROWS.length - 1 && j === actionSel));
     watchBtn.classList.toggle('sel', titleSel === 0 && startSel === 1);
     titleHint.textContent = TITLE_ROWS[titleSel].hint();
+    // The camera shows what the row is about: the world from afar, the ship from close by.
+    if (world) world.shot = titleSel === 2 ? 'world' : titleSel > 2 && titleSel < 6 ? 'ship' : 'start';
   }
   TITLE_ROWS.forEach((r, i) => r.el.addEventListener('pointerenter', () => selectTitle(i)));
   actionBtns.forEach((b, j) =>
@@ -441,7 +445,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     el(
       'div',
       { class: 'console' },
-      el('div', {}, el('div', { class: 'brand' }, mark(), 'YouSurf'), el('div', { class: 'lede', text: 'Surf the song you are listening to.' })),
+      el('div', { class: 'brand' }, mark(), 'YouSurf'),
       titleTrack,
       el('div', { class: 'opts' }, ...TITLE_ROWS.map((r) => r.el)),
       titleHint,
@@ -496,7 +500,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   // HUD. Score, multiplier and combo are in the world (render/hud.ts); here are only the messages.
   const hudCountN = el('b');
-  const hudCount = el('div', { class: 'count', hidden: '' }, hudCountN, el('span', { text: 'Get ready, the road is filling up' }));
+  const hudCount = el('div', { class: 'count', hidden: '' }, hudCountN, el('span', { text: 'The road is filling up' }));
   const hudMsg = el('div', { class: 'msg', hidden: '' });
   const hudLegend = el('div', { class: 'hudlegend' });
   const hudSync = el('div', { class: 'sync', hidden: '' });
@@ -535,6 +539,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const root = host.attachShadow({ mode: 'open' });
   root.append(el('style', { text: CSS }), wrap);
   document.documentElement.append(host);
+  loadFont();
 
   // A mouse click must not leave focus on a button, or Space would "click" it again mid-game.
   overlay.addEventListener('click', (e) => {
@@ -577,6 +582,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!r.width) return;
     ui = Math.round(Math.max(1, Math.min(2, r.width / 1400, r.height / 800)) * 100) / 100;
     overlay.style.setProperty('--ui', String(ui));
+    // The menu is tall: in a low window it shrinks to fit instead of losing its first and last lines.
+    overlay.style.setProperty('--menu', String(Math.round(Math.max(0.6, Math.min(ui, r.height / 700)) * 100) / 100));
   }).observe(overlay);
 
   function toggleFull() {
@@ -1036,7 +1043,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       // The meter on the wings fills as the combo climbs to the next multiplier.
       world.setHud(
         {
-          visible: true,
+          visible: !paused,
           score: state.score,
           best: heard ? bests[heard.key] || 0 : 0,
           mult,
@@ -1113,7 +1120,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       case 'hit': {
         world.onHit(n!);
         const s = sh();
-        popup(`+${10 * state.mult()}`, s.x + (Math.random() - 0.5) * 30, s.y - s.ppl * 0.6, world.theme.lanes[n!.c]);
+        // The score is beside the ship already: only a new multiplier is worth a word.
+        if (state.combo % 10 === 0 && state.combo <= 70) popup(`×${state.mult()}`, s.x, s.y - s.ppl * 0.75, '#ffffff');
         rumble('hit');
         break;
       }
@@ -1130,6 +1138,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         rumble('crash');
         break;
       }
+      case 'miss':
+        world.onMiss(state.broke);
+        break;
       case 'hop': {
         world.onHop(n!);
         const s = sh();
@@ -1596,6 +1607,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     paused = on;
     state.paused = on;
     if (on) {
+      hideResult();
       songSel = 1;
       selectPause(0);
       showMenu(pauseMenu);
@@ -1746,7 +1758,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       flashAt = NaN;
       applyWorld();
       const t = currentTheme();
-      flashEl.style.background = `radial-gradient(circle at 50% 46%, #fff 0, ${t.sky.hor} 45%, ${t.sky.mid} 100%)`;
+      flashEl.style.background = `radial-gradient(circle at 50% 46%, #fff 0, ${t.sky.glow} 40%, ${t.sky.hor} 70%, ${t.sky.mid} 100%)`;
       flashEl.hidden = true;
       void flashEl.offsetWidth; // restart the fade
       flashEl.hidden = false;

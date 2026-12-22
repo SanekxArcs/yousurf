@@ -2,7 +2,7 @@
 
 A chill 3D rhythm runner for YouTube Music. Open it over the song you are listening to and the road is built live from the music: gems land on the beats, the road climbs, dives and bends with the energy, and every song carries you through a portal into its own low-poly world.
 
-![The ship catching gems in the Aurora world](docs/screenshots/visualizer.jpg)
+![Flying through a tunnel in the Aurora world](docs/screenshots/visualizer.jpg)
 
 Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org). Runs as a Chrome extension (Manifest V3) on music.youtube.com.
 
@@ -14,22 +14,30 @@ Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org
     <td width="50%"><img src="docs/screenshots/portal.jpg" alt="Portal with the next song's cover"></td>
   </tr>
   <tr>
-    <td><b>Title menu.</b> A console standing in the scene: pick difficulty and world, build your ship, or press Watch and let it fly itself.</td>
+    <td><b>Title menu.</b> Pick difficulty and world, build your ship, or press Watch and let it fly itself. The camera follows the menu: far back for the worlds, close up for the ship.</td>
     <td><b>Portals.</b> Every new song arrives as a ring on the road with its cover, title and artist. Fly through it into the next world.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/night-city.jpg" alt="Night city world"></td>
-    <td><img src="docs/screenshots/pause.jpg" alt="Pause menu in the Sunset world"></td>
+    <td><img src="docs/screenshots/pause.jpg" alt="Pause menu in the Golden mesas world"></td>
   </tr>
   <tr>
-    <td><b>Worlds.</b> Night city: towers whose windows light up with the song, a grid to the horizon and the moon above.</td>
+    <td><b>Worlds.</b> Night city: towers whose windows light up with the song, wet streets with traffic far below.</td>
     <td><b>Pause.</b> Resume, settings, or skip to the previous / next song and restart this one without leaving the game.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/clouds.jpg" alt="Above the clouds world"></td>
+    <td><img src="docs/screenshots/cosmos.jpg" alt="Cosmos world"></td>
+  </tr>
+  <tr>
+    <td><b>Above the clouds.</b> A bright morning over a sea of clouds.</td>
+    <td><b>Cosmos.</b> An asteroid field by a ringed planet.</td>
   </tr>
 </table>
 
-![Score and combo plates flying beside the ship](docs/screenshots/hud.jpg)
+![Score and multiplier flying beside the ship](docs/screenshots/hud.jpg)
 
-No corner HUD: score and combo ride on two plates beside the ship, and the light bars on the wings fill towards the next multiplier.
+No corner HUD: score and multiplier fly beside the ship, a ring around the multiplier shows how close the next one is, and the light bars on the wings fill towards the next multiplier.
 
 ![X, Y and B inside the pads](docs/screenshots/frets.jpg)
 
@@ -58,11 +66,11 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 
   The game hears the song 3 s ahead, so the road knows where a quiet part ends before you get there. Road events can be turned off in the World settings.
 - **Gems**: faceted 3D crystals with an orbiting ring, a different cut per lane. Catching one shatters it into shards and sparks.
-- **Worlds**, solid low-poly and lit by a sun, planet or moon: Sunset (red mesas and rock spires), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
+- **Worlds**, solid low-poly and lit by a sun, planet or moon: Golden mesas (red rock and long shadows), Above the clouds (a bright morning over a sea of clouds), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
 - **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, jumps between lanes and adds barriers to dodge or jump over.
 - **Visualizer** (Watch in the title menu, `V`, or X on a gamepad): the ship flies itself on Hard, at full speed, with nearly every onset turned into a gem. It takes every gem, rises for the floating ones and hops over barriers. Good as a screensaver for your playlist. Its scores are not saved as bests, and your own settings come back when you return to the menu.
 - **Your ship**: three hulls (Dart, Manta, Needle), six paints and the color of its lights (fixed, or the color of the last gem). The camera circles the ship in the menu so you see each change.
-- **Light show**: arches you fly through, painted in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer on the horizon.
+- **Light show**: gates you fly through with lights in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer along both edges of the road. The picture gets richer as the multiplier grows, and loses its color for a moment when a long combo breaks.
 - **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!". Best score per song is saved.
 - **Play styles mix freely**: step with the arrows or jump straight to a lane with 1 2 3, Guitar Hero style, and switch any time mid-song. On a gamepad X, Y and B are the frets for lanes 1, 2 and 3 while the stick and D-pad steer too. Each pad on the road shows its key or button (the shapes on a PlayStation controller, the letters on a Switch Pro). Every key can be changed.
 - **Jump: Hold or Toggle**. Hold: tap to hop, hold to fly. Toggle: press once to go up and stay there, press again to land.
@@ -96,7 +104,7 @@ Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switc
 Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Four tabs:
 
 - **Game**: difficulty, upper level, barriers, note density, speed, lane shuffling
-- **World**: world, hills, bends, road events, arches over the road, light show (off / calm / full), horizon equalizer
+- **World**: world, hills, bends, road events, gates over the road, light show (off / calm / full), equalizer along the road
 - **Visuals**: gem colors (by lane / by sound), dive effects, screen shake, hints, graphics quality (low turns off the glow pass)
 - **Controls**: mouse control, jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
 
@@ -115,9 +123,9 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
 - `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
-- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
+- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
-- `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`)
+- `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`), and a page with a made-up song for working on the game without YouTube Music (`npm run dev:demo`)
 - `docs/screenshots/`: the pictures in this README
 
 ## Known limits

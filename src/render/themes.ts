@@ -9,26 +9,32 @@ export interface Theme {
   name: string;
   /** One line for the picker. */
   blurb: string;
-  /** Lane colors, left to right. Also the colors of the HUD accents. */
+  /** Lane colors, left to right: the strongest colors in the world, so the gems always read first. */
   lanes: [string, string, string];
   gate: string;
-  /** Deep background, used below the horizon and for the darkest shadows. */
+  /** Deep background, for the darkest shadows. */
   bg: string;
   sky: {
+    /** The colors of the air itself: zenith, middle and horizon, and the light around the body in the sky. */
     top: string;
     mid: string;
     hor: string;
+    glow: string;
     /** Two accent colors for nebula clouds, aurora curtains and lit windows. */
     a: string;
     b: string;
     nebula: number;
     aurora: number;
+    /** High thin clouds, 0..1. */
+    clouds: number;
     /** Stars brightness; `below` also shows them under the horizon (open space). */
     stars: number;
     below: boolean;
     skyline: 'none' | 'mountains' | 'city';
     silhouette: string;
   };
+  /** Distance at which things are mostly lost in the air. */
+  haze: number;
   body: {
     kind: 'sun' | 'planet' | 'moon';
     a: string;
@@ -38,15 +44,16 @@ export interface Theme {
     height: number;
     side: number;
   };
-  /** The key light comes from the body in the sky; the sky and the ground fill the shadows. */
+  /** The key light comes from the side of the body in the sky; the sky and the ground fill the shadows. */
   light: { sun: string; intensity: number; sky: string; ground: string; fill: number };
   /**
    * What lies under the road. `terrain` is a low-poly landscape with a valley along the road:
    * colors from the valley floor to the peaks, peak height, feature size, and mesa steps (0 = smooth slopes).
-   * `water` floods it up to a level (0..1 of the peak height). `plaza` is a flat city floor.
+   * `clouds` is the same mesh as a soft rolling sea of clouds.
+   * `water` floods it up to a level (0..1 of the peak height). `plaza` is a wet city floor.
    */
   ground: {
-    kind: 'terrain' | 'plaza' | 'none';
+    kind: 'terrain' | 'clouds' | 'plaza' | 'none';
     low: string;
     high: string;
     amp: number;
@@ -55,88 +62,120 @@ export interface Theme {
     water: { color: string; level: number } | null;
   };
   road: { style: 'bands' | 'chevrons' | 'cells'; base: string; line: string };
-  frame: 'square' | 'circle' | 'hex' | 'triangle';
+  /** The gates the road goes through. */
+  frame: 'stone' | 'ring' | 'gantry' | 'ice' | 'halo';
   /** Scenery standing along the road, and its color. */
-  props: 'spires' | 'asteroids' | 'towers' | 'shards';
+  props: 'spires' | 'asteroids' | 'towers' | 'shards' | 'stacks';
   rock: string;
+  /** Color of the score beside the ship: dark in worlds with a bright sky. */
+  ink: '#ffffff' | '#101c48';
 }
 
 export const THEMES: Theme[] = [
   {
     id: 'sunset',
-    name: 'Sunset',
-    blurb: 'Red mesas under a low sun',
-    lanes: ['#ff5fa2', '#4fd8ff', '#ffc44d'],
-    gate: '#ff3b5c',
-    bg: '#0b0612',
+    name: 'Golden mesas',
+    blurb: 'Red rock and long shadows in the last hour of light',
+    lanes: ['#ff3d71', '#18cfe6', '#ffd23a'],
+    gate: '#ff2e3f',
+    bg: '#2a1220',
     sky: {
-      top: '#140a3a', mid: '#5a1b5e', hor: '#ff7a59', a: '#ff5fa2', b: '#7b5cff',
-      nebula: 0, aurora: 0, stars: 0.7, below: false, skyline: 'mountains', silhouette: '#1d0b24',
+      top: '#2f5c9c', mid: '#9c9fc0', hor: '#ffc896', glow: '#ff8c3c', a: '#ff9a6b', b: '#ffd9a0',
+      nebula: 0, aurora: 0, clouds: 0.75, stars: 0, below: false, skyline: 'mountains', silhouette: '#7d5068',
     },
-    body: { kind: 'sun', a: '#ffd27a', b: '#ff4f9a', size: 120, height: 34, side: 0 },
-    light: { sun: '#ffb27a', intensity: 3.0, sky: '#8a6cff', ground: '#4a1830', fill: 1.0 },
-    ground: { kind: 'terrain', low: '#3a1634', high: '#e2713c', amp: 30, scale: 75, terrace: 5, water: null },
-    road: { style: 'bands', base: '#17101f', line: '#b9a8ff' },
-    frame: 'square',
+    haze: 210,
+    body: { kind: 'sun', a: '#fff3cf', b: '#ffc46b', size: 46, height: 92, side: -170 },
+    light: { sun: '#ffc08a', intensity: 3.6, sky: '#8ba6ea', ground: '#84506a', fill: 1.3 },
+    ground: { kind: 'terrain', low: '#84504c', high: '#d68d62', amp: 34, scale: 80, terrace: 5, water: null },
+    road: { style: 'bands', base: '#2b1c2c', line: '#ffe2c4' },
+    frame: 'stone',
     props: 'spires',
-    rock: '#b85a34',
+    rock: '#b8745a',
+    ink: '#ffffff',
+  },
+  {
+    id: 'clouds',
+    name: 'Above the clouds',
+    blurb: 'A bright morning over a sea of clouds',
+    lanes: ['#ff2f77', '#0a9dff', '#ff9d14'],
+    gate: '#e8213f',
+    bg: '#1f2a55',
+    sky: {
+      top: '#2f78cf', mid: '#8fc0ee', hor: '#ffe4d2', glow: '#ffdca8', a: '#ffffff', b: '#ffd8c8',
+      nebula: 0, aurora: 0, clouds: 0.5, stars: 0, below: false, skyline: 'none', silhouette: '#9db4dc',
+    },
+    haze: 260,
+    body: { kind: 'sun', a: '#ffffff', b: '#fff0cf', size: 34, height: 190, side: 210 },
+    light: { sun: '#fff0d8', intensity: 3.4, sky: '#a8cdf8', ground: '#c9b6dc', fill: 1.35 },
+    ground: { kind: 'clouds', low: '#8ea9dc', high: '#fff8f2', amp: 24, scale: 60, terrace: 0, water: null },
+    road: { style: 'bands', base: '#232c55', line: '#ffffff' },
+    frame: 'halo',
+    props: 'stacks',
+    rock: '#a3968f',
+    ink: '#101c48',
   },
   {
     id: 'cosmos',
     name: 'Cosmos',
     blurb: 'An asteroid field by a ringed planet',
-    lanes: ['#b78cff', '#5cf2e0', '#ffa64d'],
-    gate: '#ff4d6d',
-    bg: '#02030a',
+    lanes: ['#a57dff', '#3ef0d6', '#ffa03c'],
+    gate: '#ff4058',
+    bg: '#04040e',
     sky: {
-      top: '#01020a', mid: '#070c26', hor: '#3c5cff', a: '#5b3fd6', b: '#1fa3a8',
-      nebula: 1, aurora: 0, stars: 1.7, below: true, skyline: 'none', silhouette: '#000000',
+      top: '#04061a', mid: '#0a0d2c', hor: '#141a48', glow: '#c9703f', a: '#2650c4', b: '#b8456a',
+      nebula: 0.7, aurora: 0, clouds: 0, stars: 1.7, below: true, skyline: 'none', silhouette: '#000000',
     },
-    body: { kind: 'planet', a: '#ffc08a', b: '#7a3b78', size: 190, height: 210, side: 330 },
-    light: { sun: '#ffe6c8', intensity: 2.6, sky: '#4a5cff', ground: '#2a1450', fill: 0.8 },
+    haze: 420,
+    body: { kind: 'planet', a: '#f3c295', b: '#8a4a62', size: 250, height: 190, side: 330 },
+    light: { sun: '#ffdcb4', intensity: 3.6, sky: '#5a66d8', ground: '#4a2058', fill: 0.75 },
     ground: { kind: 'none', low: '#000000', high: '#000000', amp: 0, scale: 1, terrace: 0, water: null },
-    road: { style: 'cells', base: '#0d0f1e', line: '#8fa6ff' },
-    frame: 'circle',
+    road: { style: 'cells', base: '#10122a', line: '#a9b8ff' },
+    frame: 'ring',
     props: 'asteroids',
-    rock: '#7c7f9c',
+    rock: '#8a7f92',
+    ink: '#ffffff',
   },
   {
     id: 'city',
     name: 'Night city',
-    blurb: 'Towers that light up with the song',
-    lanes: ['#ff4fd8', '#4fa3ff', '#c6ff4f'],
-    gate: '#ff5a3c',
-    bg: '#04050c',
+    blurb: 'Wet streets at dusk, windows that light up with the song',
+    lanes: ['#ff5a4a', '#38b0ff', '#d9f03f'],
+    gate: '#ff3b30',
+    bg: '#070d1c',
     sky: {
-      top: '#03040c', mid: '#10163c', hor: '#c23bd6', a: '#ff4fd8', b: '#4fa3ff',
-      nebula: 0, aurora: 0, stars: 0.5, below: false, skyline: 'city', silhouette: '#04040b',
+      top: '#081632', mid: '#2a5282', hor: '#c99a95', glow: '#e8743c', a: '#ffc878', b: '#bfe0ff',
+      nebula: 0, aurora: 0, clouds: 0.6, stars: 0.35, below: false, skyline: 'city', silhouette: '#1b2b45',
     },
-    body: { kind: 'moon', a: '#eef1ff', b: '#9aa6d8', size: 60, height: 230, side: -260 },
-    light: { sun: '#cfd8ff', intensity: 1.8, sky: '#6a5cff', ground: '#3a1450', fill: 1.1 },
-    ground: { kind: 'plaza', low: '#070914', high: '#3f6dff', amp: 0, scale: 1, terrace: 0, water: null },
-    road: { style: 'chevrons', base: '#0e1020', line: '#8fb4ff' },
-    frame: 'hex',
+    haze: 130,
+    body: { kind: 'moon', a: '#fff6e6', b: '#d8c8b8', size: 26, height: 270, side: 250 },
+    light: { sun: '#ffb890', intensity: 1.8, sky: '#5f8cc8', ground: '#2a2c4a', fill: 1.2 },
+    ground: { kind: 'plaza', low: '#0b1526', high: '#ffb060', amp: 0, scale: 1, terrace: 0, water: null },
+    road: { style: 'chevrons', base: '#121a2c', line: '#cfe4ff' },
+    frame: 'gantry',
     props: 'towers',
-    rock: '#0c0f22',
+    rock: '#1c2c48',
+    ink: '#ffffff',
   },
   {
     id: 'aurora',
     name: 'Aurora',
-    blurb: 'A fjord of snow peaks under northern lights',
-    lanes: ['#5dffb0', '#7fc8ff', '#ff8fb8'],
-    gate: '#ff6a5a',
-    bg: '#020a0e',
+    blurb: 'A still fjord and snow peaks under northern lights',
+    lanes: ['#3dff9e', '#5cb2ff', '#ff78c2'],
+    gate: '#ff5348',
+    bg: '#050d1c',
     sky: {
-      top: '#010508', mid: '#05202a', hor: '#2affc0', a: '#3dffa8', b: '#9a6bff',
-      nebula: 0, aurora: 1, stars: 1.2, below: false, skyline: 'mountains', silhouette: '#020709',
+      top: '#040a1e', mid: '#0e2747', hor: '#3a7690', glow: '#6aa6c8', a: '#35f09a', b: '#8a5cff',
+      nebula: 0, aurora: 1, clouds: 0, stars: 1.2, below: false, skyline: 'mountains', silhouette: '#16314e',
     },
-    body: { kind: 'moon', a: '#f2fbff', b: '#a8cfe0', size: 42, height: 260, side: 240 },
-    light: { sun: '#d8f2ff', intensity: 2.0, sky: '#35d9b0', ground: '#0a2a3a', fill: 1.0 },
-    ground: { kind: 'terrain', low: '#12343f', high: '#eaf7ff', amp: 36, scale: 95, terrace: 0, water: { color: '#0e5560', level: 0.16 } },
-    road: { style: 'bands', base: '#0b1a1c', line: '#9ff0e0' },
-    frame: 'triangle',
+    haze: 230,
+    body: { kind: 'moon', a: '#ffffff', b: '#c4d6ea', size: 24, height: 250, side: 230 },
+    light: { sun: '#cfe4ff', intensity: 2.5, sky: '#4f88c8', ground: '#16405a', fill: 1.0 },
+    ground: { kind: 'terrain', low: '#274565', high: '#e6f1ff', amp: 46, scale: 95, terrace: 0, water: { color: '#0a2036', level: 0.1 } },
+    road: { style: 'bands', base: '#101f33', line: '#d4f4ff' },
+    frame: 'ice',
     props: 'shards',
-    rock: '#a9e4f0',
+    rock: '#9cc8e8',
+    ink: '#ffffff',
   },
 ];
 

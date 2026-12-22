@@ -33,6 +33,9 @@ export class Space {
   /** Forward distance of the ship. */
   dNow = 0;
   time = 0;
+  pixelRatio = 1;
+  /** 0..1: how high the multiplier is. The world comes alive with it. */
+  flow = 0;
   theme!: Theme;
   /** Light show level from the settings: 0 off, 0.55 calm, 1 full. */
   lights = 1;
