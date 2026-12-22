@@ -99,13 +99,16 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 | Change lane | `←` `→` or `A` `D` | Hold the left stick left / right (let go: middle), or D-pad |
 | Jump to a lane | `1` `2` `3` | X, Y, B |
 | Steer with the mouse (can be turned off) | pointer left/right of the ship, above it to fly | |
-| Jump (tap), fly (hold) | `Space` or `↑` | A, RT, D-pad ↑ or stick ↑ |
-| Land | `↓` or `S` | D-pad ↓ or stick ↓ (or let go of A) |
-| Pause menu | `P` | Start |
-| Settings | `O` | Start on the title menu, or from the pause menu |
+| Jump (tap), fly (hold) | `Space` or `↑` | A, D-pad ↑ or left stick ↑ |
+| Land | `↓` or `S` | D-pad ↓ or left stick ↓ (or let go of A) |
+| Pause menu | `P` | Menu (Start) |
+| Settings | `O` | View (Back): pauses and opens them, again to go back to the game |
+| Previous / next song | in the pause menu | LT / RT |
+| Look around the ship | | Right stick (let go: look ahead) |
 | Full screen | `F` | |
 | Audio sync, if gems feel early or late | `[` `]` | LB / RB |
-| Close settings, resume, close the game | `Esc` | Back / View |
+| Close settings, resume | `Esc` | B |
+| Close the game | `Esc` while playing or on the title menu | B on the title menu, or from the pause menu |
 | Visualizer (title menu) | `V` | X |
 
 The keys themselves (two per action), mouse control, the jump style and the stick (hold for lanes or analog, and its sensitivity) are in Settings → Controls. The keys in the table are the defaults; `[` `]`, `O`, `F`, `Esc` and `Enter` stay fixed. With **Jump: Toggle** a press goes up and stays there, the next press lands.

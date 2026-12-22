@@ -425,8 +425,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     el('button', {
       text: 'Settings',
       onclick: () => {
-        if (tab === 'history') tab = 'game';
-        togglePanel(true);
+        openSettings();
       },
     }),
     el('button', {
@@ -832,18 +831,28 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
   const stickText = () =>
     settings.stickMode === 'analog' ? 'Move between lanes' : 'Hold left or right for lanes 1 and 3, let go for the middle';
+  /** What the other buttons are called on the gamepad in use. */
+  const padKeys = () =>
+    ({
+      xbox: { lt: 'LT', rt: 'RT', lb: 'LB', rb: 'RB', menu: 'Menu', view: 'View' },
+      ps: { lt: 'L2', rt: 'R2', lb: 'L1', rb: 'R1', menu: 'Options', view: 'Share' },
+      switch: { lt: 'ZL', rt: 'ZR', lb: 'L', rb: 'R', menu: '+', view: '-' },
+    })[padFamily()];
   /** One gamepad layout: the face buttons are guitar frets, and the stick and D-pad steer as well. */
   const padHelp = (): Legend => {
     const [l, t, r, b] = faces();
+    const k = padKeys();
     return [
       [[l, t, r], 'Lanes 1, 2 and 3, like guitar frets'],
-      [['Stick'], stickText()],
+      [['Left stick'], stickText()],
+      [['Right stick'], 'Look around, let go to look ahead'],
       [['D-pad ← →'], 'One lane left or right'],
-      [[b], `${jumpText()} (also RT)`],
+      [[b], jumpText()],
       [['D-pad ↓'], 'Land'],
-      [['Start'], 'Pause (settings are in the pause menu)'],
-      [['LB', 'RB'], 'Audio sync'],
-      [['Back'], 'Close'],
+      [[k.lt, k.rt], 'Previous and next song'],
+      [[k.menu], 'Pause'],
+      [[k.view], 'Pause and settings'],
+      [[k.lb, k.rb], 'Audio sync'],
     ];
   };
 
@@ -1100,6 +1109,12 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     markNav();
   });
 
+  /** The settings proper, not the lists that share the sheet with them. */
+  function openSettings() {
+    if (tab === 'history' || tab === 'about') tab = 'game';
+    togglePanel(true);
+  }
+
   function togglePanel(show: boolean = !!panel.hidden) {
     panel.hidden = !show;
     capture = null;
@@ -1135,13 +1150,15 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     onChange('frets', (world ? 'w' : '') + JSON.stringify(fretLabels()), () => world?.setPadLabels(fretLabels()));
     const ctl = JSON.stringify([settings.binds, settings.jump, settings.stickMode, padFamily()]);
     onChange('device', `${usesPad ? 'pad' : 'keys'}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''} ${ctl}`, () => {
-      const pauseKey = usesPad ? 'Start' : keyOf('pause') || 'Esc';
+      const k = padKeys();
+      const pauseKey = usesPad ? k.menu : keyOf('pause') || 'Esc';
       const [l, t, r, b] = faces();
       const padLegend: Legend = [
         [[l, t, r], 'Lane'],
         [['Stick'], 'Move'],
         [[b], jumpText()],
-        [['Start'], 'Pause'],
+        [[k.lt, k.rt], 'Song'],
+        [[k.menu], 'Pause'],
       ];
       hudLegend.replaceChildren(
         legend(watch ? [[[], 'Visualizer: the ship flies itself'], [[pauseKey], 'Pause and menu']] : flying(usesPad ? padLegend : keyLegend()))
@@ -1149,7 +1166,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       panelFoot.replaceChildren(
         legend(
           usesPad
-            ? [[['LB', 'RB'], 'Tabs'], [['D-pad'], 'Choose, change'], [['A'], 'Select'], [['B'], 'Done']]
+            ? [[[k.lb, k.rb], 'Tabs'], [['D-pad'], 'Choose, change'], [['A'], 'Select'], [['B'], 'Done']]
             : [[['↑', '↓'], 'Choose'], [['←', '→'], 'Change'], [['Enter'], 'Select'], [['Esc'], 'Done']]
         )
       );
@@ -1165,7 +1182,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       pauseLegend.replaceChildren(
         legend(
           usesPad
-            ? [[['D-pad'], 'Choose'], [['A'], 'Select'], [['Start'], 'Resume']]
+            ? [[['D-pad'], 'Choose'], [['A'], 'Select'], [[k.lt, k.rt], 'Song'], [[k.menu], 'Resume']]
             : [[['↑', '↓', '←', '→'], 'Choose'], [['Enter'], 'Select'], [['Esc'], 'Resume']]
         )
       );
@@ -1440,6 +1457,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!isOpen) return;
     trackPad();
     const gp = curPad;
+    if (world) world.look.x = world.look.y = 0;
     if (!gp) return;
     const pressed = (i: number) => !!gp.pressed[i] || gp.buttons[i] > 0.5;
     // True only on the frame the input goes down.
@@ -1452,13 +1470,17 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const ay = gp.axes[1] || 0;
     // Stick sensitivity 0..1: low means a big dead zone, a soft curve and the ship snapping to lanes.
     const sens = (Math.max(1, Math.min(10, settings.stick)) - 1) / 9;
-    if (Math.abs(ax) > 0.5 || Math.abs(ay) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
+    const lx = gp.axes[2] || 0;
+    const ly = gp.axes[3] || 0;
+    if (Math.max(Math.abs(ax), Math.abs(ay), Math.abs(lx), Math.abs(ly)) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
     const navUp = down('navUp', pressed(12) || ay < -0.6);
     const navDown = down('navDown', pressed(13) || ay > 0.6);
     const a = down('a', pressed(0));
     const b = down('b', pressed(1));
     const start = down('start', pressed(9));
-    const back = down('back', pressed(8));
+    const view = down('view', pressed(8));
+    const prevSong = down('lt', pressed(6));
+    const nextSong = down('rt', pressed(7));
 
     // Held: fires once, then repeats after a short wait (for long lists and sliders).
     const repeat = (name: string, isDown: boolean) => {
@@ -1478,7 +1500,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!panel.hidden) {
       // Waiting for a key to bind: that needs the keyboard, B cancels.
       if (capture) {
-        if (b || back) {
+        if (b || view) {
           capture = null;
           renderPanel();
         }
@@ -1495,7 +1517,11 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       if (down('lb', pressed(4))) switchTab(-1);
       if (down('rb', pressed(5))) switchTab(1);
       if (start || b) togglePanel(false);
-      if (back) closeGame();
+      // The same button that paused the game for the settings leads all the way back.
+      if (view) {
+        togglePanel(false);
+        setPaused(false);
+      }
       return;
     }
     if (!title.hidden) {
@@ -1508,13 +1534,17 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         titleEnter();
       }
       if (down('x', pressed(2))) startRun(true);
-      if (start) togglePanel();
-      if (back || b) closeGame();
+      if (start || view) openSettings();
+      if (b) closeGame();
       return;
     }
     if (!state.running) {
       if (a && !gate.hidden) gateBtn.click();
-      if (back || b) closeGame();
+      if (b) closeGame();
+      return;
+    }
+    if (prevSong || nextSong) {
+      skipSong(nextSong ? 1 : -1);
       return;
     }
     if (paused) {
@@ -1528,6 +1558,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       }
       if (down('y', pressed(3)) || b) setPaused(false);
       if (start) setPaused(false);
+      if (view) openSettings();
       return;
     }
     // Guitar Hero style: the left, top and right face buttons are the frets for lanes 1, 2 and 3.
@@ -1535,7 +1566,15 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (down('x', pressed(2))) state.lane(0);
     if (down('y', pressed(3))) state.lane(1);
     if (b) state.lane(2);
-    if (start) setPaused(true);
+    if (start || view) setPaused(true);
+    if (view) openSettings();
+    // Past a small dead zone the camera follows the stick, and comes back when it is let go.
+    const far = Math.hypot(lx, ly);
+    if (world && far > 0.15) {
+      const k = (Math.min(1, far) - 0.15) / 0.85 / far;
+      world.look.x = lx * k;
+      world.look.y = ly * k;
+    }
     if (down('left', pressed(14))) state.move(-1);
     if (down('right', pressed(15))) state.move(1);
     if (Math.abs(ax) <= 0.42 - sens * 0.3) pad.letGo = false;
@@ -1564,11 +1603,10 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       pad.stick = false;
       state.analog(null);
     }
-    const up = pressed(0) || pressed(7) || pressed(12) || ay < -(0.85 - sens * 0.35);
+    const up = pressed(0) || pressed(12) || ay < -(0.85 - sens * 0.35);
     if (up !== !!pad.prev.up) state.up(up);
     pad.prev.up = up;
     if (navDown) state.land();
-    if (back) closeGame();
     if (down('lb', pressed(4))) nudgeOffset(-0.01);
     if (down('rb', pressed(5))) nudgeOffset(0.01);
   }
@@ -1741,7 +1779,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     return document.querySelector<HTMLElement>(`ytmusic-player-bar ${dir < 0 ? '.previous-button' : '.next-button'}`);
   }
 
-  /** From the pause menu: go to the next or the previous song. The portal for it opens by itself when the player switches. */
+  /** From the pause menu or a gamepad: go to the next or the previous song. The portal for it opens by itself when the player switches. */
   async function skipSong(dir: number) {
     const btn = playerButton(dir);
     const v = engine.video;

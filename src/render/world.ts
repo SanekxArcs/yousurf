@@ -10,6 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { GameState, Note } from '../game/state';
 import { AIR_Y, CAM_BACK, ORB_Y, RATE_COLORS, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
+import type { Sample } from '../game/track';
 import { setAir } from './air';
 import { makeEnvironment } from './assets';
 import { Ship } from './ships';
@@ -26,6 +27,12 @@ import { THEMES, type Theme } from './themes';
 
 const L = 3; // seconds of road ahead of the ship (the audio lookahead)
 const CAM_TRAIL = 0.1; // seconds the camera trails behind its place on the road
+/** How far the right stick turns the camera round the ship: sideways, over it and down behind it, in radians. */
+const LOOK_YAW = 2.6;
+const LOOK_DOWN = 0.85;
+const LOOK_UP = 0.3;
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
 const LOOK_AHEAD = 0.78; // seconds ahead of the ship the camera looks at
 
 /** Where the title menu's camera stands: for the whole scene, for the ship, for the world. */
@@ -98,6 +105,9 @@ export class World {
   /** Title menu: the camera comes round to show the ship. 0 = chase view, 1 = showroom. */
   showroom = false;
   shot: Shot = 'start';
+  /** The player looks around the ship: -1..1 each, `x` right, `y` down. Eased, and 0 puts the camera back behind it. */
+  look = { x: 0, y: 0 };
+  private orbit = { yaw: 0, pitch: 0 };
   private cam = { ...SHOTS.start, look: new THREE.Vector3(...SHOTS.start.look) };
   private show = 0;
   private sun = new THREE.DirectionalLight();
@@ -351,6 +361,26 @@ export class World {
     this.portal.close();
   }
 
+  /** Turns the camera and the point it looks at around the ship, in the frame of the road under it, so slopes and rolls keep working. */
+  private lookAround(s0: Sample, dt: number) {
+    const o = this.orbit;
+    const e = damp(7, dt);
+    o.yaw = lerp(o.yaw, -this.look.x * LOOK_YAW, e);
+    o.pitch = lerp(o.pitch, this.look.y > 0 ? this.look.y * LOOK_DOWN : this.look.y * LOOK_UP, e);
+    if (Math.abs(o.yaw) + Math.abs(o.pitch) < 0.002) return;
+    this.sp.orient(s0, this.local);
+    const back = this.qLook.copy(this.local).invert();
+    const ship = this.at(this.state.now, this.state.px, SHIP_Y + this.state.py * AIR_Y, this.v3);
+    for (const p of [this.camera.position, this.v2]) {
+      p.sub(ship).applyQuaternion(back);
+      p.applyAxisAngle(X, -o.pitch).applyAxisAngle(Y, o.yaw);
+      // Never through the road.
+      if (p === this.camera.position) p.y = Math.max(p.y, 0.35);
+      p.applyQuaternion(this.local).add(ship);
+    }
+  }
+  private qLook = new THREE.Quaternion();
+
   // ---- frame -------------------------------------------------------------------------------
 
   render(now: number, dt: number, idle = false) {
@@ -390,6 +420,7 @@ export class World {
     }
     this.camera.position.copy(this.camPos).sub(sp.O);
     this.v2.copy(this.camLook).sub(sp.O);
+    this.lookAround(s0, dt);
     // Title menu: come round to the ship's right side, close enough to see its paint, and drift a little.
     this.show = lerp(this.show, this.showroom ? 1 : 0, damp(2.6, dt));
     if (this.show > 0.002) {

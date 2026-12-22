@@ -35,7 +35,7 @@ function plate() {
   // Nothing in the scenery may cover the numbers: they are drawn last, over everything.
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(PLATE_W, PLATE_H),
-    new THREE.MeshBasicMaterial({ map: tex, color: 0xe4e4e4, transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, toneMapped: false })
+    new THREE.MeshBasicMaterial({ map: tex, color: 0xe4e4e4, transparent: true, depthWrite: false, depthTest: false, side: THREE.FrontSide, toneMapped: false })
   );
   mesh.renderOrder = 20;
   return { canvas, ctx: canvas.getContext('2d')!, tex, mesh };
