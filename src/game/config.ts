@@ -33,8 +33,8 @@ export interface Mode {
   /** Notes that stay in one lane before the next lane change, unless there is a pause of `holdBreak` seconds. */
   hold: number;
   holdBreak: number;
-  /** Most notes in a row in one lane, when they are at least `turnGap` seconds apart; closer ones may add two more. */
-  maxRun: number;
+  /** Longest line in one lane: every line gets its own limit between these two. Notes closer than `turnGap` seconds may add two more. */
+  maxRun: [number, number];
   turnGap: number;
   /** In a rush: the least seconds between gems, and the least before a lane change (also in a glide). */
   rushGap: number;
@@ -51,28 +51,28 @@ export const MODES: Record<string, Mode> = {
     hint: 'Few gems in long calm lines, one lane at a time.',
     k: 2.6, minGap: 0.36, bandGap: 0.44, speed: 7, steep: 2.0, wave: 0.14, turn: 0.22, blocks: false, airK: 4.0, airRun: 2, airRest: 10,
     stepGap: 0.42, farGap: 1.1, hold: 3, holdBreak: 1.0,
-    maxRun: Infinity, turnGap: 0, rushGap: 0.36, calmGap: 0.45, glideRun: 4,
+    maxRun: [Infinity, Infinity], turnGap: 0, rushGap: 0.36, calmGap: 0.45, glideRun: 4,
   },
   medium: {
     label: 'Medium',
     hint: 'More gems and short lines. Still nothing can hurt you.',
     k: 2.1, minGap: 0.26, bandGap: 0.34, speed: 8, steep: 2.4, wave: 0.16, turn: 0.26, blocks: false, airK: 3.4, airRun: 2, airRest: 7,
     stepGap: 0.3, farGap: 0.7, hold: 2, holdBreak: 0.6,
-    maxRun: Infinity, turnGap: 0, rushGap: 0.32, calmGap: 0.45, glideRun: 4,
+    maxRun: [Infinity, Infinity], turnGap: 0, rushGap: 0.32, calmGap: 0.45, glideRun: 4,
   },
   hard: {
     label: 'Hard',
     hint: 'Dense gems that jump between lanes, steeper hills, more flying, barriers.',
     k: 1.5, minGap: 0.14, bandGap: 0.2, speed: 10, steep: 3.2, wave: 0.22, turn: 0.34, blocks: true, airK: 2.8, airRun: 3, airRest: 5,
     stepGap: 0, farGap: 0.32, hold: 1, holdBreak: 0,
-    maxRun: 2, turnGap: 0.2, rushGap: 0.22, calmGap: 0.24, glideRun: 2,
+    maxRun: [3, 8], turnGap: 0.2, rushGap: 0.22, calmGap: 0.24, glideRun: 4,
   },
   insane: {
     label: 'Insane',
-    hint: 'Every sound is a gem: 100% of the notes, almost never two in one lane. Good luck.',
+    hint: 'Every sound is a gem: 100% of the notes, and hardly a straight line. Good luck.',
     k: 1.0, minGap: 0.09, bandGap: 0.1, speed: 12, steep: 3.4, wave: 0.24, turn: 0.36, blocks: true, airK: 2.4, airRun: 4, airRest: 4,
     stepGap: 0.1, farGap: 0.24, hold: 1, holdBreak: 0,
-    maxRun: 1, turnGap: 0.15, rushGap: 0, calmGap: 0.12, glideRun: 1, all: true,
+    maxRun: [1, 4], turnGap: 0.15, rushGap: 0, calmGap: 0.12, glideRun: 2, all: true,
   },
 };
 

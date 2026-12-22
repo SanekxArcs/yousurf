@@ -74,6 +74,8 @@ export class GameState {
   private overstay = 0;
   /** Notes in a row in the current lane. */
   private streak = 0;
+  /** How long the current line may get. */
+  private runLimit = Infinity;
   /** The lane before the last lane change. */
   private cameFrom = 1;
   private prevNote: Note | null = null;
@@ -318,8 +320,12 @@ export class GameState {
       }
     }
     // A steady beat is one band again and again: without this it would be one long line in one lane.
-    if (p && lane === p.lane && this.streak >= cfg.maxRun + (gap < cfg.turnGap ? 2 : 0)) lane = this.turnFrom(p.lane, !calm && gap >= cfg.farGap);
-    if (p && lane !== p.lane) this.cameFrom = p.lane;
+    if (p && lane === p.lane && this.streak >= this.runLimit + (gap < cfg.turnGap ? 2 : 0)) lane = this.turnFrom(p.lane, !calm && gap >= cfg.farGap);
+    if (!p || lane !== p.lane) {
+      if (p) this.cameFrom = p.lane;
+      const [min, max] = cfg.maxRun;
+      this.runLimit = min === max ? min : min + ((Math.random() * (max - min + 1)) | 0);
+    }
     this.streak = p && lane === p.lane ? this.streak + 1 : 1;
 
     for (const o of this.notes) {
