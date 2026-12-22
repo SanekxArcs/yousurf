@@ -5,6 +5,7 @@
  */
 import { AudioEngine } from '../audio/engine';
 import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, RATE_COLORS, RATE_T, damp } from '../game/config';
+import { Listen } from '../game/listen';
 import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
 import { currentVideoId, rateVideo } from './ratebridge';
 import { THUMB } from './thumb';
@@ -17,7 +18,11 @@ import { loadFont } from './font';
 import { CSS } from './styles';
 
 /** `id`: the video id, known once the player has stayed on the song for a moment. */
-type Song = { key: string; title: string; artist: string; art: string; id?: string };
+/** `full`: played through to the end; `logged`: already in the history. */
+type Song = { key: string; title: string; artist: string; art: string; id?: string; full?: boolean; logged?: boolean };
+/** One song played through to the end. `at`: when, in ms. */
+type Finished = { title: string; artist: string; art: string; mode: string; score: number; acc: number; combo: number; at: number };
+const HISTORY_MAX = 500;
 type Props = Record<string, string | number | boolean | EventListener>;
 type Legend = [string[], string][];
 
@@ -33,9 +38,9 @@ declare global {
 const ext = (globalThis as any).chrome;
 const hasStorage = !!ext?.storage?.local;
 
-async function load(): Promise<{ settings?: Partial<Options>; bests?: Record<string, number> }> {
+async function load(): Promise<{ settings?: Partial<Options>; bests?: Record<string, number>; history?: Finished[] }> {
   try {
-    if (hasStorage) return await ext!.storage.local.get(['settings', 'bests']);
+    if (hasStorage) return await ext!.storage.local.get(['settings', 'bests', 'history']);
     return JSON.parse(localStorage.getItem('yousurf-dev') || '{}');
   } catch {
     return {};
@@ -162,6 +167,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   const settings: Options = { ...DEFAULTS };
   let bests: Record<string, number> = {};
+  /** Newest first. */
+  let history: Finished[] = [];
   let isOpen = false;
   let song: Song | null = null;
 
@@ -265,6 +272,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         },
       ],
     },
+    { id: 'history', label: 'History', rows: [] },
     { id: 'about', label: 'About', rows: [] },
   ];
   let tab = 'game';
@@ -414,7 +422,21 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const watchBtn = el('button', { class: 'go ghost', title: WATCH_HINT, onclick: () => startRun(true) }, 'Watch', watchKey);
   let startSel = 0;
   const actionBtns = [
-    el('button', { text: 'Settings', onclick: () => togglePanel(true) }),
+    el('button', {
+      text: 'Settings',
+      onclick: () => {
+        if (tab === 'history') tab = 'game';
+        togglePanel(true);
+      },
+    }),
+    el('button', {
+      text: 'History',
+      onclick: () => {
+        tab = 'history';
+        navSel = 0;
+        togglePanel(true);
+      },
+    }),
     el('button', { text: 'Full screen', onclick: () => toggleFull() }),
     el('button', { text: 'Close', onclick: () => closeGame() }),
   ];
@@ -757,6 +779,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   load().then((r) => {
     if (r.settings) Object.assign(settings, r.settings);
     bests = r.bests || {};
+    history = r.history || [];
     applySettings();
   });
 
@@ -957,6 +980,51 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         )
       );
       navItems.push({ el: resetKeys, press: () => resetKeys.click() });
+    }
+    if (tab === 'history') {
+      const n = history.length;
+      rows.push(
+        el(
+          'div',
+          { class: 'row' },
+          el('div', { class: 'lbl' }, n ? `${n} ${n === 1 ? 'song' : 'songs'} finished` : 'No finished songs yet', el('small', { text: 'Songs you played from start to end. Skipped or partly played ones and Watch are not here.' }))
+        )
+      );
+      for (const h of history) {
+        const [letter, color] = gradeOf(h.acc);
+        const grade = el('b', { class: 'hg', text: letter });
+        grade.style.color = color;
+        const when = new Date(h.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const row = el(
+          'div',
+          { class: 'row hist' },
+          h.art ? el('img', { src: h.art, alt: '', loading: 'lazy' }) : el('span', { class: 'noart' }),
+          el('div', { class: 'lbl' }, el('div', { class: 'ht', text: h.title }), el('small', { text: h.artist }), el('small', { text: `${MODES[h.mode]?.label || h.mode} · ${when}` })),
+          el('div', { class: 'hs' }, el('b', { text: h.score.toLocaleString() }), el('small', { text: `${h.acc}% · combo ${h.combo}` })),
+          grade
+        );
+        rows.push(row);
+        navItems.push({ el: row });
+      }
+      if (n) {
+        let sure = false;
+        const clear = el('button', {
+          class: 'reset-keys',
+          text: 'Clear history',
+          onclick: () => {
+            if (!sure) {
+              sure = true;
+              clear.textContent = 'Press again to clear it for good';
+              return;
+            }
+            history = [];
+            save({ history });
+            renderPanel();
+          },
+        });
+        rows.push(clear);
+        navItems.push({ el: clear, press: () => clear.click() });
+      }
     }
     if (tab === 'about') {
       const version = ext?.runtime?.getManifest?.().version;
@@ -1596,6 +1664,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     state.start(ctx.currentTime, ctx.currentTime);
     world.reset();
     lastCount = -1;
+    listen.reset();
     renderSong();
     // The run starts through a portal with the song's name, right where its first sound is heard.
     heard = song;
@@ -1694,6 +1763,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const v = engine.video;
     if (!v) return;
     v.currentTime = 0;
+    listen.reset();
     await setPaused(false);
     if (engine.ctx && state.running && !paused) openPortal(engine.ctx.currentTime, song);
   }
@@ -1820,6 +1890,21 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     return isBest;
   }
 
+  /** Counts how much of the current song was played in this run. */
+  const listen = new Listen();
+
+  /** A song played through to the end goes to the history, with the score it ended on. */
+  async function logFinished(s: Song | null | undefined) {
+    if (watch || !s?.full || s.logged) return;
+    s.logged = true;
+    const acc = state.total ? Math.round((state.hits / state.total) * 100) : 100;
+    const entry: Finished = { title: s.title, artist: s.artist, art: s.art, mode: settings.mode, score: state.score, acc, combo: state.maxCombo, at: Date.now() };
+    // Another tab may have added songs meanwhile.
+    history = [entry, ...((await load()).history || [])].slice(0, HISTORY_MAX);
+    save({ history });
+    if (!panel.hidden && tab === 'history') renderPanel();
+  }
+
   // ---- portals between songs ---------------------------------------------------------
   // Sound detected now is heard LOOKAHEAD seconds later, so a new song is known that long before
   // it is heard: time enough to put a portal on the road exactly where it starts.
@@ -1876,6 +1961,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       flashAt = portalAt + CAM_BACK / state.cfg.speed + 0.08;
       portalAt = NaN;
       if (portalPrev !== undefined) {
+        logFinished(portalPrev);
         const isBest = recordBest(portalPrev);
         if (portalPrev && state.total >= 10 && !watch) showResult(portalPrev, isBest);
         state.resetScore();
@@ -1926,6 +2012,32 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (seenFor >= 6) s.id = id;
   }
 
+  let sameFor = 0;
+  let endedFor = 0;
+  /** How far the song got, and what a new name can't tell: that the song plays again, or that it was the last one. */
+  function followSong(ad: boolean) {
+    const v = engine.video;
+    if (!v || !song || !isOpen || !state.running) return;
+    if (ad || paused) return listen.hold();
+    listen.step(v.currentTime, v.duration, v.playbackRate, performance.now() / 1000);
+    // Back at the start under the same name. The next song may still be loading, so the player has to agree for a while.
+    sameFor = listen.again ? sameFor + 1 : 0;
+    if (sameFor >= (song.id && currentVideoId() === song.id ? 3 : 8)) {
+      const prev = song;
+      prev.full = true;
+      song = { ...prev, full: false, logged: false };
+      listen.reset();
+      switchSong(prev, sameFor * 0.25);
+      sameFor = 0;
+    }
+    // The end of the queue: no portal comes. The last seconds are still to be heard.
+    endedFor = v.ended && listen.done ? endedFor + 1 : 0;
+    if (endedFor === 14) {
+      song.full = true;
+      logFinished(song);
+    }
+  }
+
   let tick = 0;
   let inAd = false;
   /** A new name counts when it is seen twice in a row, so that the moment an ad begins or ends can't slip through. */
@@ -1955,6 +2067,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       newKey = key;
     } else {
       const prev = song;
+      if (prev) prev.full = listen.done;
+      listen.reset();
       song = s;
       newKey = null;
       seenFor = 0;
@@ -1962,6 +2076,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       // Seen one check ago (they run four times a second), and it happened a little before that.
       switchSong(prev, 0.37);
     }
+    followSong(ad);
     if (++tick % 4 === 0 && isOpen && state.running && engine.ctx?.state === 'running' && gate.hidden) {
       try {
         engine.attach(); // YouTube Music might swap the <video> element

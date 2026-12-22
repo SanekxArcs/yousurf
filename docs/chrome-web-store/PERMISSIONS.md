@@ -8,7 +8,7 @@ YouSurf is a music game for YouTube Music: it turns the song that is playing int
 
 ## `storage`
 
-Saves the player's game settings (difficulty, keys, ship, world) and the best score for each song in chrome.storage.local, on the device only, so they are still there next time. Nothing is synced or sent to the developer; there is no backend.
+Saves the player's game settings (difficulty, keys, ship, world), the best score for each song and the history of finished songs in chrome.storage.local, on the device only, so they are still there next time. Nothing is synced or sent to the developer; there is no backend.
 
 ## Host permission: `https://music.youtube.com/*` (content scripts)
 

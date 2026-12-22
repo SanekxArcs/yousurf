@@ -16,7 +16,8 @@ Only on music.youtube.com:
 In the extension's own storage on your device:
 
 - your game settings;
-- your best score for each song, saved with the song's title and artist.
+- your best score for each song, saved with the song's title and artist;
+- a history of the songs you played to the end in the game (the latest 500): title, artist, the cover's web address, score, difficulty and date. You can clear it: Settings → History → Clear history. The covers are loaded from YouTube when you open the list.
 
 This is not synced or uploaded. Removing the extension deletes it.
 

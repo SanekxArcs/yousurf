@@ -1,5 +1,6 @@
 // Dev only: makes the Chrome Web Store images in docs/chrome-web-store/assets from the demo page (npm run dev:demo).
 // Usage: npm run store:assets                captures the game, then composes the images
+//        npm run store:assets -- --only menu captures one scene again (see SCENES)
 //        npm run store:assets -- --compose   composes again from the last capture
 // Needs a Playwright Chromium: npx playwright-core install chromium
 import { spawn } from 'node:child_process';
@@ -74,8 +75,10 @@ async function capture() {
       await new Promise((r) => setTimeout(r, 200));
     }
     // Two groups: more games at once make the frame rate drop.
-    await Promise.all(SCENES.slice(0, 3).map(scene));
-    await Promise.all(SCENES.slice(3).map(scene));
+    const at = process.argv.indexOf('--only');
+    const list = at < 0 ? SCENES : SCENES.filter((s) => s.name === process.argv[at + 1]);
+    await Promise.all(list.slice(0, 3).map(scene));
+    await Promise.all(list.slice(3).map(scene));
   } finally {
     await browser.close();
     server.kill();

@@ -279,6 +279,13 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 @keyframes keywait { 50% { opacity: .55; } }
 .reset-keys { align-self: flex-start; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
 .reset-keys:hover { color: var(--text); }
+.hist { gap: 12px; }
+.hist img, .hist .noart { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; flex: none; background: rgba(255,255,255,.1); }
+.hist .lbl { flex: 1; min-width: 0; }
+.hist .ht, .hist .lbl small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hs small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.hg { width: 20px; text-align: center; font: 800 20px/1 var(--display); }
 .about { display: flex; align-items: center; gap: 9px; font: 800 18px/1 var(--display); letter-spacing: -.03em; }
 .about + small { color: var(--muted); font-size: 12.5px; }
 .links { display: flex; flex-direction: column; gap: 4px; }

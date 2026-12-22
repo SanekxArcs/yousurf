@@ -116,12 +116,13 @@ Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switc
 
 ## Settings (`O`)
 
-Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Five tabs:
+Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Six tabs:
 
 - **Game**: difficulty, upper level, barriers, note density, speed, lane shuffling
 - **World**: world, hills, bends, road events, gates over the road, light show (off / calm / full), equalizer along the road
 - **Visuals**: gem colors (by lane / by sound), dive effects, screen shake, hints, graphics quality (low turns off the glow pass)
 - **Controls**: mouse control, jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
+- **History**: the songs you played from start to end (at most 10 seconds missing), newest first, with score, accuracy, grade and date. Skipped songs and Watch don't count; the latest 500 are kept
 - **About**: version, author, links
 
 ## How it works
@@ -132,13 +133,13 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - Road events are decided at the front of the road, 3 s before you hear them: a quiet stretch starts a glide, and when the music comes back the last moments of the flight (still ahead of the ship) are bent into a landing.
 - Each road sample also carries the glide height, the corkscrew roll, the rush and the tunnel level, so the ship, the gems and the camera follow them without knowing about events.
 - A new song opens a portal at the moment its audio enters the delay line, so you fly through it exactly when you start hearing the song.
-- Best scores are stored in `chrome.storage.local`.
+- Best scores and the history are stored in `chrome.storage.local`.
 
 ## Project layout
 
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
-- `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
+- `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), what counts as a finished song (`listen.ts`), tuning and options (`config.ts`)
 - `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `ships.ts` builds the ships; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
 - `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`), and a page with a made-up song for working on the game without YouTube Music (`npm run dev:demo`)
