@@ -1,0 +1,33 @@
+YouSurf turns the song you are playing on YouTube Music into a 3D road, and you surf it.
+
+Gems land on the beat, the road climbs and dives with the energy, and every new song takes you through a portal into another world. Play for a high score, or press Watch and let the ship fly itself.
+
+FEATURES
+• The road is built live from the music: works with any song that plays on YouTube Music
+• Four difficulty levels, from calm Easy to Insane, where every sound is a gem
+• Five worlds: mesas at sunset, above the clouds, cosmos, night city and aurora
+• Eight ships with parts that move with the music, and your choice of paint and lights
+• Glides over quiet parts, speed rushes on drops, tunnels and rare corkscrews
+• Rate songs without leaving the game: at the end of a song fly left to like it, right to dislike it, or straight on to do nothing
+• Play with the keyboard, the mouse or a gamepad, and change the keys
+• Best score for every song
+
+HOW TO PLAY
+1. Open music.youtube.com and start a song
+2. Press the YouSurf button at the bottom right, or Alt+Shift+G
+3. Press Start and steer with the arrow keys. Space jumps, P pauses, Esc closes
+
+GOOD TO KNOW
+• While the game is open the music is heard about 3 seconds later, so the road can be ready in time. Closing the game puts it back
+• Equalizer and volume booster extensions on the same tab can get in the way
+• The game has flashing lights. Settings, World, Light show turns them down or off
+• Rating songs needs you to be signed in to YouTube Music, and can be turned off in the settings
+
+PRIVACY
+No accounts, no ads, no tracking. The sound is analysed on your device and never saved. Settings and best scores stay in your browser. The only thing sent is a like or a dislike, to YouTube, when you give one.
+Privacy policy: https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-policy.md
+
+SUPPORT
+Questions and bugs: https://github.com/SanekxArcs/yousurf/issues
+
+YouSurf is an independent project. It is not affiliated with or endorsed by YouTube or Google.

@@ -1,0 +1,4 @@
+1. Open https://music.youtube.com and start any song. No account is needed to play.
+2. Press the YouSurf button at the bottom right (or Alt+Shift+G), then Start. Allow a 3 second countdown.
+3. Arrow keys steer, Space jumps, Esc closes.
+4. Rating: press Next in the player. A portal appears; steer left for like or right for dislike. This step needs a signed-in account; without one the game shows "Sign in to YouTube Music to rate songs".

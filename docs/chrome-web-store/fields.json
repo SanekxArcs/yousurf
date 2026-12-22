@@ -1,0 +1,37 @@
+{
+  "name": "YouSurf",
+  "version": "0.3.2",
+  "category": "Games",
+  "categoryGroup": "Lifestyle",
+  "categoryAlternative": "Just for Fun",
+  "primaryLanguage": "English",
+  "locales": [
+    "en"
+  ],
+  "singlePurpose": "YouSurf is a music game for YouTube Music: it turns the song that is playing into a 3D road that the user plays along to.",
+  "remoteCode": false,
+  "remoteCodeExplanation": "All code ships in the package. There is no eval, new Function, remote script or remote module.",
+  "combinedHostJustification": "The game runs on top of the YouTube Music player and on no other site. It needs the page to add its button and game screen, to analyse the sound of the song that is playing (on the device, never recorded), to read the song's title, artist, cover and video id, and to send a like or dislike to YouTube Music when the player gives one in the game.",
+  "dataUsage": {
+    "personallyIdentifiableInformation": false,
+    "healthInformation": false,
+    "financialAndPaymentInformation": false,
+    "authenticationInformation": false,
+    "personalCommunications": false,
+    "location": false,
+    "webHistory": false,
+    "userActivity": false,
+    "websiteContent": true
+  },
+  "certifications": {
+    "notSoldOrTransferredOutsideApprovedUseCases": true,
+    "notUsedForUnrelatedPurposes": true,
+    "notUsedForCreditworthiness": true
+  },
+  "homepage": "https://github.com/SanekxArcs/yousurf",
+  "support": "https://github.com/SanekxArcs/yousurf/issues",
+  "privacyPolicy": "https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-policy.md",
+  "officialUrl": null,
+  "googleAnalytics": null,
+  "matureContent": false
+}

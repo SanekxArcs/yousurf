@@ -1,6 +1,7 @@
 node_modules/
 .output/
 .wxt/
+.artifacts/
 dev/bundle.js
 *.zip
 .DS_Store

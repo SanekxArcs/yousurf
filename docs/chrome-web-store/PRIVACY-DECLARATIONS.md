@@ -1,0 +1,19 @@
+# Privacy practices (Developer Dashboard, Privacy tab)
+
+Tick **Website content** and nothing else.
+
+| Dashboard data type | Tick? | Why |
+| --- | --- | --- |
+| Website content | **Yes** | The game reads the song's title, artist, cover and video id. Title and artist are saved on the device with the best score. The video id is sent to YouTube Music only when the player likes or dislikes a song. The sound is analysed on the device and never saved. |
+| Authentication information | No | Ratings use the page's own signed-in session. YouSurf doesn't read passwords, cookies or tokens. |
+| Web history, user activity | No | It runs on one site and keeps no log of what was played, only a best score per song. |
+| Everything else | No | Not requested or read. |
+
+Tick all three certifications: data is not sold, not used for unrelated purposes, not used for creditworthiness.
+
+Privacy policy URL: https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-policy.md
+
+## Things a reviewer may ask about
+
+- Ratings go through YouTube Music's own page code, which is not a public API. If it changes, ratings stop working and the rest of the game keeps running.
+- YouSurf is not affiliated with YouTube or Google. The site's name is used only to say where the game works.

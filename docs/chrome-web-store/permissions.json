@@ -1,0 +1,14 @@
+[
+  {
+    "permission": "storage",
+    "kind": "required",
+    "justification": "Saves the player's game settings (difficulty, keys, ship, world) and the best score for each song in chrome.storage.local, on the device only, so they are still there next time. Nothing is synced or sent to the developer; there is no backend.",
+    "evidence": "src/ui/overlay.ts (storage.local get/set of settings and bests)"
+  },
+  {
+    "permission": "https://music.youtube.com/*",
+    "kind": "host",
+    "justification": "The game runs on top of the YouTube Music player and on no other site. It needs the page to add its button and game screen, to analyse the sound of the song that is playing (on the device, never recorded), to read the song's title, artist, cover and video id, and to send a like or dislike to YouTube Music when the player gives one in the game.",
+    "evidence": "entrypoints/*.content.ts (matches); src/audio/engine.ts; src/ui/ratebridge.ts"
+  }
+]
