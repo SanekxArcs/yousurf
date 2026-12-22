@@ -1,23 +1,29 @@
 /** Shared assets for the 3D world: environment map, soft dot texture, easing. */
 import * as THREE from 'three';
-import { AIR, air } from './air';
+import { AIR, airAhead, setAir } from './air';
 import type { Theme } from './themes';
 
 /**
  * The world's sky as an environment map, so chrome and glass reflect the place they are in.
  * A gradient sphere with a bright body ahead, plus light panels for crisp highlights.
+ * One generator serves all worlds: a new one would compile its shaders again, which froze the game for half a second.
  */
-export function makeEnvironment(renderer: THREE.WebGLRenderer, theme: Theme): THREE.WebGLRenderTarget {
-  const scene = new THREE.Scene();
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(10, 48, 24),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: { ...air, uLow: { value: new THREE.Color(theme.light.ground) } },
-      vertexShader: /* glsl */ `
+export class Environments {
+  private scene = new THREE.Scene();
+  private low = { value: new THREE.Color() };
+  private pmrem: THREE.PMREMGenerator;
+
+  constructor(renderer: THREE.WebGLRenderer) {
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(10, 48, 24),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: { ...airAhead, uLow: this.low },
+        vertexShader: /* glsl */ `
         varying vec3 vDir;
         void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: /* glsl */ `
+        fragmentShader: /* glsl */ `
         uniform vec3 uLow;
         varying vec3 vDir;
         ${AIR}
@@ -28,25 +34,28 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer, theme: Theme): TH
           c += aGlow * pow(max(dot(d, aBody), 0.0), 60.0) * 5.0;
           gl_FragColor = vec4(c, 1.0);
         }`,
-    })
-  );
-  scene.add(sky);
-  // Soft light panels above and behind: long bright reflections on the ship and the orbs.
-  const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.6), side: THREE.DoubleSide });
-  for (const [x, y, z, w, h] of [
-    [-4, 6, 2, 6, 1.2],
-    [4, 5, 3, 3, 1.5],
-    [0, 7, -2, 8, 0.6],
-  ]) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), panel);
-    m.position.set(x, y, z);
-    m.lookAt(0, 0, 0);
-    scene.add(m);
+      })
+    );
+    this.scene.add(sky);
+    // Soft light panels above and behind: long bright reflections on the ship and the orbs.
+    const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.6), side: THREE.DoubleSide });
+    for (const [x, y, z, w, h] of [
+      [-4, 6, 2, 6, 1.2],
+      [4, 5, 3, 3, 1.5],
+      [0, 7, -2, 8, 0.6],
+    ]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), panel);
+      m.position.set(x, y, z);
+      m.lookAt(0, 0, 0);
+      this.scene.add(m);
+    }
   }
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const rt = pmrem.fromScene(scene, 0.02);
-  pmrem.dispose();
-  return rt;
+
+  make(theme: Theme) {
+    setAir(theme, airAhead);
+    this.low.value.set(theme.light.ground);
+    return this.pmrem.fromScene(this.scene, 0.02);
+  }
 }
 
 /** Round soft dot, for sparks, glows and contact shadows. */

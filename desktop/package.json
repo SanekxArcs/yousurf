@@ -1,0 +1,60 @@
+{
+  "name": "yousurf-desktop",
+  "productName": "YouSurf",
+  "version": "0.7.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Oleksandr Dzisiak (SanekxArcs)",
+  "description": "YouSurf as an app of its own: YouTube Music with the game in it",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "build": {
+    "appId": "app.yousurf",
+    "directories": {
+      "output": "../.output/desktop"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "yousurf.js",
+      "icon.png"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "artifactName": "YouSurf-${version}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "YouSurf-${version}-portable.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Game",
+      "icon": "icon.png"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.music-games",
+      "icon": "icon.png"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

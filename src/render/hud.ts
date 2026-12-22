@@ -59,6 +59,8 @@ function print(g: CanvasRenderingContext2D, text: string, x: number, y: number, 
 }
 
 export class Hud3D implements Part {
+  /** An upright phone: no room beside the road, so the plates fly above it. */
+  tall = false;
   private left = plate();
   private right = plate();
   private data: HudData = { visible: false, score: 0, best: 0, mult: 1, combo: 0, acc: 100 };
@@ -159,7 +161,8 @@ export class Hud3D implements Part {
     const grow = easeOutBack(Math.min(1, this.show));
     for (const side of [-1, 1]) {
       const p = side < 0 ? this.left : this.right;
-      sp.place(this.s, side * (HALF_W + 0.42 + PLATE_W / 2), 0.7, p.mesh.position);
+      if (this.tall) sp.place(this.s, side * 0.95, 2.5, p.mesh.position);
+      else sp.place(this.s, side * (HALF_W + 0.42 + PLATE_W / 2), 0.7, p.mesh.position);
       p.mesh.quaternion.copy(this.q).multiply(this.turn.setFromEuler(this.e.set(-0.1, -side * 0.42, 0, 'YXZ')));
       p.mesh.scale.setScalar(grow * (1 + (side < 0 ? this.bump * 0.06 : 0)));
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, this.show);

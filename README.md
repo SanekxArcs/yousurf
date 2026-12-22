@@ -37,7 +37,7 @@ Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org
 
 ![The eight ships](docs/screenshots/ships.jpg)
 
-Eight ships, each with a part that moves with the music: Dart, Manta, Needle, Talon, Biplane, Paper, Halo and Vinyl.
+Eight ships, each with a part that moves with the music: Dart, Manta, Needle, Talon, Biplane, Paper, Halo and Vinyl. And four cars: Rotor, Formula, Muscle and Wedge.
 
 ![Score and multiplier flying beside the ship](docs/screenshots/hud.jpg)
 
@@ -64,7 +64,7 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 - **The road follows the music.** Louder-than-usual parts dive, calm parts climb, hills and bends grow with the energy. The sun and sky swing as you turn.
 - **Road events** that follow the song:
   - **Glide**: when the music goes quiet, the road ramps up and ends, and the ship flies an arc by itself over a line of gems. It lands when the music comes back, with a burst of sparks.
-  - **Rush**: a loud drop speeds the road up for a few seconds, with light streaks and a wider view. Gems come less often, so each one stays reachable.
+  - **Rush**: about once a song, a loud drop makes the road pick up speed and ease off again, with light streaks and a wider view. Gems come less often, so each one stays reachable.
   - **Tunnel**: a steady groove runs through a tunnel of rings lit by the bass.
   - **Corkscrew**: rarely, on a build-up, the road twists a full turn to the left or right and the world rolls over.
 
@@ -74,7 +74,7 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 - **Worlds**, solid low-poly and lit by a sun, planet or moon: Golden mesas (red rock and long shadows), Above the clouds (a bright morning over a sea of clouds), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
 - **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, keeps you changing lanes and adds barriers to dodge or jump over; Insane turns every sound the game hears into a gem, faster than all the others.
 - **Visualizer** (Watch in the title menu, `V`, or X on a gamepad): the ship flies itself on Hard, at full speed, with nearly every onset turned into a gem. It takes every gem, rises for the floating ones and hops over barriers. Good as a screensaver for your playlist. Its scores are not saved as bests, and your own settings come back when you return to the menu.
-- **Your ship**: eight hulls, six two-tone paints and the color of its lights (fixed, or the color of the last gem). Each hull has a part that moves with the music:
+- **Your ship**: eight ships and four cars, seven two-tone paints and the color of its lights (fixed, or the color of the last gem). Each hull has a part that moves with the music:
   - **Dart**: a jet that folds its wings back in a rush.
   - **Manta**: a ray that flaps to the bass and drags a glowing tail.
   - **Needle**: a long racer whose engine opens on every kick.
@@ -84,6 +84,7 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
   - **Halo**: a pod inside a gyroscope that spins up with the volume.
   - **Vinyl**: a flying turntable with the cover of the song as its label.
 
+  - **Rotor**, **Formula**, **Muscle** and **Wedge**: cars. The wheels turn, steer into lane changes and fold flat in the air; the Formula's rear wing opens in a rush, the Muscle's blower gulps on every kick, and the Wedge's headlights pop up with the multiplier.
   The camera circles the ship in the menu so you see each change.
 - **Light show**: gates you fly through with lights in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer along both edges of the road. The picture gets richer as the multiplier grows, and loses its color for a moment when a long combo breaks.
 - **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!". Best score per song is saved.
@@ -117,6 +118,26 @@ In menus `↑` `↓` (or the D-pad / stick) choose a row, `←` `→` change it,
 
 Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switch Pro via Chrome). Press a button once so Chrome exposes it. A racing wheel or flight stick plugged in at the same time is ignored; with several controllers the game follows the one whose buttons you press.
 
+### Touch (Android app)
+
+Two ways to steer, in Settings under Controls:
+
+- **Tap the lanes** (default): the lower part of the screen is two rows of three fields. The lower row takes a lane on the road, the upper row takes the same lane in the air, so a jump and a turn are one tap. Hold to keep flying. Sliding the finger between the fields works too.
+- **Hold and drag**: the ship follows your finger. Raise it to fly, lower it to land, or tap with a second finger to jump.
+
+Faint marks show where to touch and can be turned off. The song and the time left are at the top. The phone has its own menu: swipe the picture to change the ship. Gamepads work as on the desktop, and so do the player buttons in the notification, on the lock screen and on headphones.
+
+## Apps for Android and desktop
+
+The same game also runs without the extension: a small app opens YouTube Music and adds the game to its page.
+
+| Command | Result in `.output/` |
+| --- | --- |
+| `npm run app:android` | `yousurf-<version>.apk` (needs Android Studio) |
+| `npm run app:desktop` | Windows: `desktop/YouSurf-<version>-setup.exe` and `-portable.exe`. On Linux an AppImage, on macOS a dmg |
+
+The page is YouTube Music itself, so songs, ads and the account work as in a browser. Google may refuse to sign in inside an app; the game works without an account too. The apps are unofficial and not in any store.
+
 ## Settings (`O`)
 
 Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Six tabs:
@@ -124,7 +145,7 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - **Game**: difficulty, upper level, barriers, note density, speed, lane shuffling
 - **World**: world, hills, bends, road events, gates over the road, light show (off / calm / full), equalizer along the road
 - **Visuals**: gem colors (by lane / by sound), dive effects, screen shake, hints, graphics quality (low turns off the glow pass)
-- **Controls**: mouse control, jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
+- **Controls**: mouse control (on a phone: how to touch and the touch marks), jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
 - **History**: the songs you played from start to end (at most 10 seconds missing), newest first, with score, accuracy, grade and date. Skipped songs and Watch don't count; the latest 500 are kept
 - **About**: version, author, links
 
@@ -143,7 +164,7 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
 - `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), what counts as a finished song (`listen.ts`), tuning and options (`config.ts`)
-- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `ships.ts` builds the ships; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
+- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `ships.ts` builds the ships and `cars.ts` the cars; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
 - `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`), and a page with a made-up song for working on the game without YouTube Music (`npm run dev:demo`)
 - `docs/screenshots/`: the pictures in this README

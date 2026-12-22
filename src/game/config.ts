@@ -146,6 +146,10 @@ export interface Options {
   rate: boolean;
   /** Mouse steering: left or right of the ship picks the lane, above it flies. */
   mouse: boolean;
+  /** Touch: tap a lane on either level, or hold the finger and drag the ship. */
+  touch: 'tap' | 'drag';
+  /** Faint marks on the screen that show where to touch. */
+  marks: boolean;
   /** Key codes (KeyboardEvent.code) for each action, up to two each. */
   binds: Binds;
   /** Jump: hold to keep flying, or toggle (press to go up and stay, press again to land). */
@@ -182,6 +186,8 @@ export const DEFAULTS: Options = {
   hints: true,
   rate: true,
   mouse: true,
+  touch: 'tap',
+  marks: true,
   binds: DEFAULT_BINDS,
   jump: 'hold',
   stick: 5,

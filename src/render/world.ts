@@ -12,7 +12,7 @@ import type { GameState, Note } from '../game/state';
 import { AIR_Y, CAM_BACK, ORB_Y, RATE_COLORS, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
 import type { Sample } from '../game/track';
 import { setAir } from './air';
-import { makeEnvironment } from './assets';
+import { Environments } from './assets';
 import { Ship } from './ships';
 import { Hud3D, type HudData } from './hud';
 import { Portal, type SongSign } from './portal';
@@ -84,7 +84,12 @@ export class World {
   private grade: ShaderPass;
   /** A lost combo drains the color for a moment. */
   private hurt = 0;
-  private env: THREE.WebGLRenderTarget | null = null;
+  private environments: Environments;
+  /** Which shadows the materials were compiled for; null = not compiled yet. */
+  private warm: boolean | null = null;
+  private env: ReturnType<Environments['make']> | null = null;
+  /** The environment of the world behind the portal, made while the road to it is still calm. */
+  private ahead: { id: string; env: ReturnType<Environments['make']> } | null = null;
   private W = 1;
   private H = 1;
   private quality: 'high' | 'low' = 'high';
@@ -108,6 +113,9 @@ export class World {
   /** The player looks around the ship: -1..1 each, `x` right, `y` down. Eased, and 0 puts the camera back behind it. */
   look = { x: 0, y: 0 };
   private orbit = { yaw: 0, pitch: 0 };
+  /** The phone's menu covers the lower half of the screen, or the left one when it lies down: the ship moves out from under it. */
+  phone = false;
+  private aside = 0;
   private cam = { ...SHOTS.start, look: new THREE.Vector3(...SHOTS.start.look) };
   private show = 0;
   private sun = new THREE.DirectionalLight();
@@ -172,6 +180,7 @@ export class World {
 
     this.scene.add(this.ship.group);
 
+    this.environments = new Environments(r);
     this.setTheme(THEMES[0]);
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -188,7 +197,9 @@ export class World {
     this.bloom.threshold = theme.ink === '#ffffff' ? 0.98 : 1.6;
     setAir(theme);
     const old = this.env;
-    this.env = makeEnvironment(this.renderer, theme);
+    this.prepare(theme);
+    this.env = this.ahead!.env;
+    this.ahead = null;
     this.scene.environment = this.env.texture;
     old?.dispose();
     // The key light comes from the body in the sky, lifted so it also reaches the sides that face the camera.
@@ -199,6 +210,26 @@ export class World {
     this.hemi.groundColor.set(theme.light.ground);
     this.hemi.intensity = theme.light.fill;
     for (const p of this.parts) p.setTheme(theme);
+  }
+
+  /**
+   * Every world has materials of its own. Compiled together at the start they cost nothing later; left alone, each would
+   * stop the game when it first shows. Shadows change all of them, so this waits for the quality setting.
+   */
+  private warmUp() {
+    if (this.warm === this.sun.castShadow) return;
+    this.warm = this.sun.castShadow;
+    this.renderer.setRenderTarget(this.composer.readBuffer);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** Does the slow part of `setTheme` ahead of time. */
+  private prepare(theme: Theme) {
+    if (this.ahead?.id === theme.id) return;
+    this.ahead?.env.dispose();
+    this.ahead = { id: theme.id, env: this.environments.make(theme) };
+    this.scenery.prepare(theme);
   }
 
   /** Hull, paint and light color of the ship. */
@@ -225,6 +256,7 @@ export class World {
   /** A portal on the road at heard time `t`, with the song that starts there and the world behind it. `rate`: its sides like and dislike the song that ends. */
   openPortal(t: number, song: SongSign | null, next: Theme, rate = false) {
     this.portal.open(t, song, next, rate);
+    if (next.id !== this.theme.id) this.prepare(next);
   }
 
   /** The song was rated: a burst in the color of the lane. */
@@ -250,7 +282,9 @@ export class World {
     this.H = r.height;
     // A pixel budget keeps huge windows and 4K screens smooth: past it the picture is rendered a bit softer.
     const budget = this.quality === 'high' ? 2.8e6 : 1.4e6;
-    const pr = Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? 1.5 : 1, Math.sqrt(budget / (r.width * r.height)));
+    // Phone screens are so dense that a ratio of 1 shows its pixels.
+    const dense = window.devicePixelRatio >= 2 && Math.min(r.width, r.height) < 620;
+    const pr = Math.min(window.devicePixelRatio || 1, this.quality === 'high' ? (dense ? 2 : 1.5) : dense ? 1.6 : 1, Math.sqrt(budget / (r.width * r.height)));
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(r.width, r.height, false);
     this.composer.setPixelRatio(pr);
@@ -259,6 +293,7 @@ export class World {
     this.sp.pixelRatio = pr;
     this.sun.castShadow = this.quality === 'high';
     this.camera.aspect = r.width / r.height;
+    this.hud.tall = this.camera.aspect < 0.8;
     this.camera.updateProjectionMatrix();
   }
 
@@ -384,6 +419,7 @@ export class World {
   // ---- frame -------------------------------------------------------------------------------
 
   render(now: number, dt: number, idle = false) {
+    this.warmUp();
     if (!this.W) return;
     const { sp } = this;
     const st = this.state;
@@ -454,11 +490,20 @@ export class World {
       this.camera.up.lerp(this.v3.set(0, 1, 0), this.show).normalize();
     } else this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.v2);
-    const fov = 62 + st.drop * 9 + rush * 14;
+    // On an upright phone the picture is narrow: open it up until all three lanes fit.
+    const tall = (Math.atan(Math.tan((25 * Math.PI) / 180) / Math.min(1, this.camera.aspect)) * 360) / Math.PI;
+    const fov = Math.min(100, Math.max(62, tall) + st.drop * 4 + rush * 7);
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
+
+    if ((this.hud.tall || this.phone) && this.show > 0.002) {
+      const k = this.show * this.show * (3 - 2 * this.show);
+      this.aside = lerp(this.aside, this.shot === 'ship' ? 0.1 : 0, damp(3, dt));
+      if (this.hud.tall) this.camera.setViewOffset(this.W, this.H, this.W * (0.06 + this.aside) * k, this.H * 0.29 * k, this.W, this.H);
+      else this.camera.setViewOffset(this.W, this.H, this.W * (this.aside - 0.17) * k, 0, this.W, this.H);
+    } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
 
     // The key light and its shadows travel with the ship.
     this.at(now + Math.min(1.6, 13 / sp.speed), 0, 0, this.sun.target.position);
@@ -492,7 +537,7 @@ export class World {
     ship.quaternion.multiply(this.local.setFromEuler(this.euler.set(clamp(climb * 0.12, -0.35, 0.35), 0, roll)));
     const { low, rms } = st.lvl;
     this.ship.update(
-      { time: sp.time, dt, pulse: st.pulse, bass: clamp(low, 0, 1), loud: clamp(rms, 0, 1), rush: Math.max(rush, st.drop * 0.5), flow: sp.flow, bank: st.vx },
+      { time: sp.time, dt, pulse: st.pulse, bass: clamp(low, 0, 1), loud: clamp(rms, 0, 1), rush: Math.max(rush, st.drop * 0.5), flow: sp.flow, bank: st.vx, air: st.py },
       this.theme.lanes[st.glowC],
       this.meterLit
     );

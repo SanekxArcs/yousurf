@@ -1,6 +1,6 @@
 {
   "name": "yousurf",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,6 +14,8 @@
     "dev:bundle": "esbuild dev/entry.ts --bundle --format=iife --outfile=dev/bundle.js --log-level=warning",
     "dev:serve": "node dev/serve.js",
     "dev:demo": "node dev/demo.js",
+    "app:android": "node dev/apps.mjs android",
+    "app:desktop": "node dev/apps.mjs desktop",
     "store:assets": "node dev/store.mjs"
   },
   "dependencies": {

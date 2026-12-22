@@ -6,8 +6,7 @@ import * as THREE from 'three';
 import { glsl } from './space';
 import type { Theme } from './themes';
 
-/** Uniforms every hazy material points at; `setAir` changes them all at once. */
-export const air = {
+const airUniforms = () => ({
   aTop: { value: new THREE.Color() },
   aMid: { value: new THREE.Color() },
   aHor: { value: new THREE.Color() },
@@ -16,15 +15,20 @@ export const air = {
   aBody: { value: new THREE.Vector3(0, 0.1, -1) },
   /** 1 / distance at which things are about two thirds gone. */
   aDen: { value: 0.006 },
-};
+});
 
-export function setAir(t: Theme) {
-  air.aTop.value.set(t.sky.top);
-  air.aMid.value.set(t.sky.mid);
-  air.aHor.value.set(t.sky.hor);
-  air.aGlow.value.set(t.sky.glow);
-  air.aBody.value.set(t.body.side, t.body.height, -800).normalize();
-  air.aDen.value = 1 / t.haze;
+/** Uniforms every hazy material points at; `setAir` changes them all at once. */
+export const air = airUniforms();
+/** The same for a world that is still ahead. */
+export const airAhead = airUniforms();
+
+export function setAir(t: Theme, to = air) {
+  to.aTop.value.set(t.sky.top);
+  to.aMid.value.set(t.sky.mid);
+  to.aHor.value.set(t.sky.hor);
+  to.aGlow.value.set(t.sky.glow);
+  to.aBody.value.set(t.body.side, t.body.height, -800).normalize();
+  to.aDen.value = 1 / t.haze;
 }
 
 export const AIR = glsl`

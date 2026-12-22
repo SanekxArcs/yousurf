@@ -6,3 +6,12 @@ dev/bundle.js
 *.zip
 .DS_Store
 Thumbs.db
+
+# Apps
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/
+desktop/yousurf.js
+desktop/node_modules/

@@ -41,7 +41,10 @@ export interface Sample {
 export const newSample = (): Sample => ({ t: 0, d: 0, h: 0, x: 0, hd: 0, sl: 0, lf: 0, rl: 0, gp: 0, tn: 0, rs: 0 });
 
 /** Extra speed at the top of a rush: 1 + RUSH times the normal speed. */
-export const RUSH = 0.6;
+export const RUSH = 0.35;
+/** Seconds a rush takes to build up and to fade: the speed must swell, never jerk. */
+const RUSH_IN = 2.2;
+const RUSH_OUT = 3;
 
 type EventKind = 'glide' | 'rush' | 'tunnel' | 'cork';
 
@@ -97,7 +100,8 @@ export class Track {
   private startT = 0;
   private last: Record<EventKind, number> = { glide: -1e9, rush: -1e9, tunnel: -1e9, cork: -1e9 };
   private corkWait = 60;
-  private rushS = 0;
+  /** How far the rush has built up, 0..1, before easing. */
+  private rushK = 0;
   private tunnelS = 0;
   private justLanded = -1e9;
 
@@ -135,7 +139,7 @@ export class Track {
     // The first corkscrew comes late in a run, and the next ones are far apart: it should feel rare.
     this.corkWait = 40 + Math.random() * 40;
     this.last.cork = t0;
-    this.rushS = this.tunnelS = 0;
+    this.rushK = this.tunnelS = 0;
     this.justLanded = -1e9;
     this.samples.push({ ...newSample(), t: t0 });
   }
@@ -174,9 +178,9 @@ export class Track {
     }
 
     // Rush and tunnel ease in and out.
-    this.rushS = lerp(this.rushS, this.ev === 'rush' ? 1 : 0, 1 - Math.exp(-dt / 0.4));
+    this.rushK = clamp(this.rushK + (this.ev === 'rush' ? dt / RUSH_IN : -dt / RUSH_OUT), 0, 1);
     this.tunnelS = lerp(this.tunnelS, this.ev === 'tunnel' ? 1 : 0, 1 - Math.exp(-dt / 0.35));
-    const rs = this.rushS < 0.005 ? 0 : this.rushS;
+    const rs = smoother(this.rushK);
     const tn = this.tunnelS < 0.01 ? 0 : this.tunnelS;
 
     const step = dt * cfg.speed * (1 + RUSH * rs);
@@ -226,7 +230,7 @@ export class Track {
       return;
     }
     if (ev === 'rush') {
-      if (silent || tau > 7 || (tau > 3 && (this.intFast < 0.5 || diff < -0.06))) this.end(t);
+      if (silent || tau > 10 || (tau > 5 && (this.intFast < 0.45 || diff < -0.1))) this.end(t);
       return;
     }
     if (ev === 'tunnel') {
@@ -237,18 +241,18 @@ export class Track {
 
     if (!cfg.events || silent || t - this.startT < 8) return;
     const since = t - this.evEnd;
-    const loudDrop = this.intFast > 0.68 && diff > 0.12;
+    const loudDrop = this.intFast > 0.72 && diff > 0.17;
     // Landing on the drop: the rush may follow right away.
-    if (loudDrop && t - this.last.rush > 25 && (since > 6 || t - this.justLanded < 2)) return this.begin('rush', t);
-    if (since < 2) return;
-    if (this.quietFor > 0.6 && this.intSlow > 0.32 && t - this.last.glide > 18) return this.begin('glide', t);
+    if (loudDrop && t - this.last.rush > 70 && (since > 14 || t - this.justLanded < 2)) return this.begin('rush', t);
     if (since < 8) return;
+    if (this.quietFor > 0.9 && this.intSlow > 0.32 && t - this.last.glide > 45) return this.begin('glide', t);
+    if (since < 16) return;
     if (t - this.last.cork > this.corkWait && this.intFast > 0.5 && diff > 0.03) {
       this.corkDir = Math.random() < 0.5 ? -1 : 1;
-      this.corkWait = 70 + Math.random() * 60;
+      this.corkWait = 100 + Math.random() * 80;
       return this.begin('cork', t);
     }
-    if (this.steadyFor > 5 && t - this.last.tunnel > 40) {
+    if (this.steadyFor > 5 && t - this.last.tunnel > 70) {
       this.evLen = 7 + Math.random() * 6;
       return this.begin('tunnel', t);
     }

@@ -55,6 +55,8 @@ export class GameState {
   private jumpT = 0;
   /** Toggle jump: up until the next press. */
   private stayUp = false;
+  /** A finger is on the upper level. */
+  private thumbUp = false;
   mouseMode = false;
   /** Visualizer: the ship flies itself. */
   auto = false;
@@ -124,7 +126,7 @@ export class GameState {
     if (!o.mouse) this.keyInput();
     // No upper level: nothing to jump for, the ship stays on the road.
     if (!o.air) {
-      this.holdUp = this.stayUp = false;
+      this.holdUp = this.stayUp = this.thumbUp = false;
       this.jumpT = 0;
     } else if (o.jump !== 'toggle') this.stayUp = false;
   }
@@ -138,7 +140,7 @@ export class GameState {
     this.frames = [];
     this.frame = null;
     this.px = this.targetX = this.vx = this.py = 0;
-    this.holdUp = this.stayUp = false;
+    this.holdUp = this.stayUp = this.thumbUp = false;
     this.jumpT = 0;
     this.keyInput();
     this.layout = 0;
@@ -169,7 +171,7 @@ export class GameState {
     this.running = false;
     // Back on the middle lane and on the ground, so the title menu finds the ship where it expects it.
     this.px = this.targetX = this.vx = this.py = 0;
-    this.holdUp = this.stayUp = false;
+    this.holdUp = this.stayUp = this.thumbUp = false;
     this.jumpT = 0;
   }
 
@@ -224,6 +226,19 @@ export class GameState {
     this.holdUp = down;
   }
 
+  /** Touch: up while the finger is on the upper level, and at least a hop. The toggle jump is for keys and buttons. */
+  fly(on: boolean) {
+    if (!this.opts.air) return;
+    if (on && !this.thumbUp) this.jumpT = JUMP_T;
+    this.thumbUp = on;
+  }
+
+  /** Touch: the ship goes where the finger drags it, between the lanes too. */
+  drag(x: number) {
+    this.keyInput();
+    this.targetX = clamp(x, -1, 1);
+  }
+
   /** Analog stick: continuous lane position; null = released, settle on the nearest lane. */
   analog(x: number | null) {
     this.keyInput();
@@ -233,7 +248,7 @@ export class GameState {
 
   /** Down pressed: drop back to the road right away. */
   land() {
-    this.holdUp = this.stayUp = false;
+    this.holdUp = this.stayUp = this.thumbUp = false;
     this.jumpT = 0;
   }
 
@@ -399,7 +414,7 @@ export class GameState {
 
     // Vertical: quick rise, a touch slower fall, so a jump reads as an arc.
     this.jumpT = Math.max(0, this.jumpT - dt);
-    const keyUp = this.opts.jump === 'toggle' ? this.stayUp : this.holdUp || this.jumpT > 0;
+    const keyUp = this.thumbUp || this.jumpT > 0 || (this.opts.jump === 'toggle' ? this.stayUp : this.holdUp);
     const wantUp = gliding ? false : this.auto ? this.autoUp : this.opts.air && (keyUp || (this.mouseMode && this.mouseUp));
     const ty = wantUp ? 1 : 0;
     this.py += (ty - this.py) * damp(this.auto ? 20 : ty > this.py ? 16 : 10, dt);
@@ -424,7 +439,7 @@ export class GameState {
     const slope = (ahead - behind) / (CAM_BACK + 0.5 * sp);
     this.pitch = lerp(this.pitch, clamp(slope, -0.4, 0.4), damp(3, dt));
     const dropTarget = this.opts.fx ? clamp((-this.pitch - 0.06) * 5, 0, 1) : 0;
-    this.drop = lerp(this.drop, dropTarget, damp(4, dt));
+    this.drop = lerp(this.drop, dropTarget, damp(1.6, dt));
     this.track.trim(now - CAM_BACK / sp - 1.5);
 
     // Coming back from a hidden tab: let old notes go without punishing.

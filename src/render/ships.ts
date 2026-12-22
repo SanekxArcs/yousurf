@@ -5,12 +5,13 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../game/config';
 import { radialTexture } from './assets';
+import { CARS } from './cars';
 import { col } from './space';
 
-type P3 = [number, number, number];
-/** What a facet is made of: paint, second paint, dark metal, light, glass. */
-type Slot = 'body' | 'accent' | 'trim' | 'glow' | 'glass';
-const SLOTS: Slot[] = ['body', 'accent', 'trim', 'glow', 'glass'];
+export type P3 = [number, number, number];
+/** What a facet is made of: paint, second paint, dark metal, light, glass, and the fixed colors of the cars. */
+export type Slot = 'body' | 'accent' | 'trim' | 'glow' | 'glass' | 'chrome' | 'red' | 'yellow';
+const SLOTS: Slot[] = ['body', 'accent', 'trim', 'glow', 'glass', 'chrome', 'red', 'yellow'];
 
 /** What the moving parts listen to. */
 export interface Motion {
@@ -25,6 +26,8 @@ export interface Motion {
   flow: number;
   /** Sideways speed: positive to the right. */
   bank: number;
+  /** Height above the road: 0 on it, 1 on the upper level. */
+  air: number;
 }
 
 type Pose = (g: THREE.Object3D, m: Motion) => void;
@@ -33,11 +36,11 @@ type Section = { z: number; w: number; h: number; y?: number; slot?: Slot };
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const mix3 = (a: P3, b: P3, k: number): P3 => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
 const up = (p: P3, d: number): P3 => [p[0], p[1] + d, p[2]];
-const SIDES = [-1, 1];
+export const SIDES = [-1, 1];
 
 /** A rigid piece of a ship. All points are given in ship space; a child piece turns around its own pivot. */
-class Piece {
-  tris: Record<Slot, P3[]> = { body: [], accent: [], trim: [], glow: [], glass: [] };
+export class Piece {
+  tris: Record<Slot, P3[]> = { body: [], accent: [], trim: [], glow: [], glass: [], chrome: [], red: [], yellow: [] };
   bars: { i: number; a: P3; b: P3 }[] = [];
   kids: Piece[] = [];
   /** Where the light trails start: 0 = left tip, 1 = right tip, 2 = the engine. */
@@ -150,16 +153,16 @@ class Piece {
   }
 }
 
-interface Hull {
+export interface Hull {
   name: string;
   blurb: string;
   build(ship: Piece): void;
 }
 
 /** Eases a value kept on the object itself, so a pose can open and close smoothly. */
-const ease = (g: THREE.Object3D, to: number, m: Motion, speed = 4) => (g.userData.v = lerp(g.userData.v ?? to, to, damp(speed, m.dt)));
+export const ease = (g: THREE.Object3D, to: number, m: Motion, speed = 4) => (g.userData.v = lerp(g.userData.v ?? to, to, damp(speed, m.dt)));
 
-export const HULLS: Record<string, Hull> = {
+const SHIPS: Record<string, Hull> = {
   dart: {
     name: 'Dart',
     blurb: 'A jet that folds its wings in a rush',
@@ -562,6 +565,8 @@ export const HULLS: Record<string, Hull> = {
   },
 };
 
+export const HULLS: Record<string, Hull> = { ...SHIPS, ...CARS };
+
 /** Paint for the hull: color, how metallic it is, and the second color for bands and tips. */
 export const PAINTS: Record<string, { name: string; color: string; accent: string; metal: number; rough: number }> = {
   steel: { name: 'Steel', color: '#98a4bd', accent: '#ff7a33', metal: 0.45, rough: 0.38 },
@@ -569,6 +574,7 @@ export const PAINTS: Record<string, { name: string; color: string; accent: strin
   graphite: { name: 'Graphite', color: '#2a2f3c', accent: '#e8b23c', metal: 0.6, rough: 0.34 },
   ember: { name: 'Ember', color: '#e0402c', accent: '#f4efe6', metal: 0.1, rough: 0.36 },
   cobalt: { name: 'Cobalt', color: '#2460e6', accent: '#ffd23f', metal: 0.1, rough: 0.36 },
+  midnight: { name: 'Midnight', color: '#16286e', accent: '#e02435', metal: 0.35, rough: 0.3 },
   gold: { name: 'Gold', color: '#d9a23a', accent: '#1f2b52', metal: 0.75, rough: 0.34 },
 };
 
@@ -582,6 +588,8 @@ export const GLOWS: Record<string, { name: string; color: string | null }> = {
   lime: { name: 'Lime', color: '#b6f05a' },
 };
 
+const fixed = (color: string, metalness: number, roughness: number) =>
+  new THREE.MeshStandardMaterial({ color, metalness, roughness, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.7 });
 const hullOf = (id: string) => HULLS[id] || HULLS.dart;
 const LABEL = 0.46; // the record's label, as a part of its radius
 
@@ -596,6 +604,9 @@ export class Ship {
     accent: new THREE.MeshStandardMaterial({ flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.7, metalness: 0.1, roughness: 0.4 }),
     trim: new THREE.MeshStandardMaterial({ color: 0x1b2030, metalness: 0.7, roughness: 0.4, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.8 }),
     glow: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    chrome: fixed('#c3cad8', 0.55, 0.3),
+    red: fixed('#dd2230', 0.1, 0.4),
+    yellow: fixed('#ffc21c', 0.1, 0.4),
     glass: new THREE.MeshStandardMaterial({
       color: 0x14202e, emissive: col('#5ee7ff', 0.12), metalness: 0.9, roughness: 0.08, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.6,
     }),
@@ -703,7 +714,7 @@ export class Ship {
     for (const slot of SLOTS) {
       if (!p.tris[slot].length) continue;
       const mesh = new THREE.Mesh(facets(p.tris[slot]).translate(-x, -y, -z), this.mats[slot]);
-      mesh.castShadow = mesh.receiveShadow = slot === 'body' || slot === 'trim' || slot === 'accent';
+      mesh.castShadow = mesh.receiveShadow = slot !== 'glow' && slot !== 'glass';
       g.add(mesh);
     }
     for (const b of p.bars) {
@@ -777,7 +788,7 @@ function facets(tris: P3[]): THREE.BufferGeometry {
   return g;
 }
 
-const STILL: Motion = { time: 0.7, dt: 0, pulse: 0, bass: 0, loud: 0.3, rush: 0, flow: 0.7, bank: 0 };
+const STILL: Motion = { time: 0.7, dt: 0, pulse: 0, bass: 0, loud: 0.3, rush: 0, flow: 0.7, bank: 0, air: 0 };
 
 /** A small picture of a hull for the menu: the real facets, seen from above and behind. */
 export function drawShipIcon(canvas: HTMLCanvasElement, hull: string, paint: string) {
@@ -788,7 +799,7 @@ export function drawShipIcon(canvas: HTMLCanvasElement, hull: string, paint: str
     const l = c.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l;
     return `#${c.lerp(new THREE.Color('#dfe5f5'), clamp(0.55 - l, 0, 0.5) * 0.7).getHexString()}`;
   };
-  const colors: Record<Slot, string> = { body: lift(p.color), accent: lift(p.accent), trim: '#4a5470', glow: '#ffffff', glass: '#3d8fb0' };
+  const colors: Record<Slot, string> = { body: lift(p.color), accent: lift(p.accent), trim: '#4a5470', glow: '#ffffff', glass: '#3d8fb0', chrome: '#c3cad8', red: '#dd2230', yellow: '#ffc21c' };
   const view = new THREE.Matrix4().makeRotationX(1.02).multiply(new THREE.Matrix4().makeRotationY(-0.16));
   const light = new THREE.Vector3(-0.35, 0.8, 0.5).normalize();
   const faces: { p: THREE.Vector3[]; z: number; color: THREE.Color }[] = [];

@@ -312,6 +312,11 @@ export class Scenery implements Part {
     };
   }
 
+  /** Builds the gates of a world that is still ahead. */
+  prepare(t: Theme) {
+    this.gate(t.frame);
+  }
+
   private gate(kind: Theme['frame']) {
     return (this.frameGeos[kind] ??= gateGeometry(kind));
   }

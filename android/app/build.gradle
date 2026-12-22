@@ -1,0 +1,21 @@
+import groovy.json.JsonSlurper
+
+plugins { id 'com.android.application' }
+
+def pkg = new JsonSlurper().parse(file('../../package.json'))
+def (major, minor, patch) = pkg.version.tokenize('.')*.toInteger()
+
+android {
+    namespace = 'app.yousurf'
+    compileSdk = 37
+    defaultConfig {
+        applicationId = 'app.yousurf'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = major * 10000 + minor * 100 + patch
+        versionName = pkg.version
+    }
+    // Signed with this computer's debug key: good for installing by hand, not for a store.
+    buildTypes { release { signingConfig = signingConfigs.debug } }
+    buildFeatures { buildConfig = true }
+}

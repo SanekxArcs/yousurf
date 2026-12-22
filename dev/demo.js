@@ -60,7 +60,7 @@ function song() {
 }
 
 const COVER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="300" height="300"><rect width="100" height="100" fill="#1f3b57"/><circle cx="50" cy="58" r="26" fill="#f2b45c"/><path d="M0 70l28-22 20 16 22-28 30 30v34H0z" fill="#0f2235"/></svg>`;
-const PAGE = `<!doctype html><meta charset="utf-8"><title>YouSurf demo</title>
+const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>YouSurf demo</title>
 <style>body{margin:0;background:#0c0c0f;color:#ddd;font:14px system-ui}ytmusic-player-bar{position:fixed;left:0;right:0;bottom:0;height:72px;background:#1c1c20;display:flex;align-items:center;gap:14px;padding:0 20px;box-sizing:border-box}img{width:44px;height:44px;border-radius:4px}</style>
 <video src="/song.wav" loop></video>
 <div id="movie_player"></div><ytmusic-app></ytmusic-app>

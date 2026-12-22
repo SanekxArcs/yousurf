@@ -144,7 +144,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .world:hover { transform: scale(1.06); }
 .world.on { outline: 2px solid var(--text); outline-offset: 3px; }
 
-.hulls { display: flex; gap: 2px; margin-left: -5px; }
+.hulls { display: grid; grid-template-columns: repeat(6, auto); gap: 2px; margin-left: -5px; }
 .hull { width: 46px; height: 37px; padding: 0; border-radius: 9px; opacity: .72; transition: transform .12s, opacity .12s; }
 .hull canvas { position: static; display: block; width: 46px; height: 33px; }
 .hull:hover { opacity: 1; transform: scale(1.08); }
@@ -292,6 +292,37 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .links a { padding: 9px 12px; border-radius: 7px; background: rgba(255,255,255,.07); color: var(--text); font-weight: 600; text-decoration: none; }
 .links a::after { content: '↗'; color: var(--muted); }
 .links a:hover, .panel.nav .links a.sel { background: rgba(255,255,255,.13); }
+
+/* Touch: no key names, no tilt that moves targets, and buttons a thumb can hit. */
+canvas { touch-action: none; }
+/* The apps have no player bar in play: the song and the time left. */
+.now { position: absolute; left: max(20px, env(safe-area-inset-left)); top: 20px; width: min(340px, calc(100% - 100px)); text-shadow: 0 1px 8px rgba(6, 10, 28, .75); }
+.now > div:first-child { display: flex; align-items: baseline; gap: 12px; }
+.now b { flex: 1; min-width: 0; font: 700 16px/1.25 var(--display); letter-spacing: -.02em; }
+.now time { font: 600 14px/1 var(--display); font-variant-numeric: tabular-nums; }
+.now span { display: block; font-size: 13.5px; line-height: 1.35; opacity: .8; }
+/* The padding keeps the shadow from being cut off. */
+.now b, .now span { padding: 8px; margin: -8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now .line { height: 3px; margin-top: 7px; border-radius: 2px; background: rgba(255, 255, 255, .28); overflow: hidden; }
+.now .line i { display: block; height: 100%; background: var(--text); transform: scaleX(0); transform-origin: 0 0; }
+.now[hidden] { display: none; }
+.touch { -webkit-tap-highlight-color: transparent; }
+.touch .menu kbd, .touch .menu .legend, .touch .pfoot, .touch .bar .icon:not(.keep) { display: none; }
+.touch .bar .icon { width: 48px; height: 48px; border-radius: 14px; }
+.touch .bar { top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); }
+.touch .panel > header button { padding: 10px 4px; font-size: 14px; }
+.narrow .menu { align-items: flex-end; padding: 0 22px 34px; background: linear-gradient(0deg, rgba(8, 14, 34, .92) 0, rgba(8, 14, 34, .8) 48%, transparent 68%); }
+.narrow .console { width: 100%; transform: none; animation: none !important; }
+.narrow .hint { margin-top: 0; }
+.narrow .panel { left: 10px; right: 10px; width: auto; }
+.narrow .tabs { overflow-x: auto; scrollbar-width: none; }
+.narrow .result { width: 92%; padding: 14px; gap: 12px; }
+.narrow .result > div:last-child { min-width: 0; }
+.narrow .grade { font-size: 60px; min-width: 56px; }
+.narrow .stats { gap: 14px; }
+.narrow .pop.big { font-size: 34px; }
+.narrow .rate { max-width: 96%; width: 96%; }
+.narrow .rate span { min-width: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

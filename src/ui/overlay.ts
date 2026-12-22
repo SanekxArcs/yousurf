@@ -6,7 +6,9 @@
 import { AudioEngine } from '../audio/engine';
 import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, RATE_COLORS, RATE_T, damp } from '../game/config';
 import { Listen } from '../game/listen';
+import { type Media, host as app } from './host';
 import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
+import { type Deck, PHONE_CSS, isPhone, markRow, phoneTitle, touchMarks } from './phone';
 import { currentVideoId, rateVideo } from './ratebridge';
 import { THUMB } from './thumb';
 import { GameState, type Note } from '../game/state';
@@ -37,6 +39,8 @@ declare global {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ext = (globalThis as any).chrome;
 const hasStorage = !!ext?.storage?.local;
+// Phones start with the lighter picture; Settings can turn it up.
+if (isPhone) DEFAULTS.quality = 'low';
 
 async function load(): Promise<{ settings?: Partial<Options>; bests?: Record<string, number>; history?: Finished[] }> {
   try {
@@ -76,6 +80,10 @@ const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
   prev: 'M18 6l-9 6l9 6zM6 6v12',
   next: 'M6 6l9 6l-9 6zM18 6v12',
+  back: 'M15 5l-7 7l7 7',
+  fwd: 'M9 5l7 7l-7 7',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  history: 'M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 8v4.5l3 2',
   restart: 'M4 5v5h5M4.6 10A8 8 0 1 1 4 13',
 };
 
@@ -256,6 +264,14 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
           max: 10,
           step: 1,
         },
+        {
+          key: 'touch',
+          label: 'Touch',
+          help: () => TOUCH_HELP[settings.touch](),
+          type: 'seg',
+          options: [['tap', 'Tap the lanes'], ['drag', 'Hold and drag']],
+        },
+        { key: 'marks', label: 'Touch marks', help: 'Faint marks on the screen that show where to touch', type: 'toggle' },
         { key: 'mouse', label: 'Mouse control', help: 'Left or right of the ship: lane. Above it: fly. Keys and the gamepad work too', type: 'toggle' },
         { key: 'rumble', label: 'Gamepad rumble', help: 'Light buzz on catches, strong on crashes', type: 'toggle' },
         {
@@ -277,7 +293,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   ];
   let tab = 'game';
 
-  const launch = el('button', { class: 'launch', title: 'YouSurf (Alt+Shift+G)', onclick: () => openGame() }, mark(), 'YouSurf');
+  const launchText = el('span', { text: 'YouSurf' });
+  const launch = el('button', { class: 'launch', title: 'YouSurf (Alt+Shift+G)', onclick: () => openGame() }, mark(), launchText);
   const canvas = el('canvas');
 
   const iconBtn = (name: keyof typeof ICONS, label: string, fn: () => void) => el('button', { class: 'icon', title: label, 'aria-label': label, onclick: fn }, icon(ICONS[name]));
@@ -286,18 +303,22 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const fullBtn = iconBtn('full', 'Full screen (F)', () => toggleFull());
   const closeBtn = iconBtn('close', 'Close (Esc)', () => closeGame());
   pauseBtn.hidden = true;
+  pauseBtn.classList.add('keep');
 
   // Settings sheet.
   const tabsEl = el('div', { class: 'tabs', role: 'tablist' });
   const panelBody = el('div', { class: 'pbody' });
+  const panelTitle = el('h2', { text: 'Settings' });
   const panelFoot = el('div', { class: 'pfoot' });
   const panel = el(
     'div',
     { class: 'panel', hidden: '' },
-    el(
+    isPhone
+      ? el('header', {}, el('button', { class: 'round', 'aria-label': 'Back', onclick: () => togglePanel(false) }, icon(ICONS.back)), panelTitle)
+      : el(
       'header',
       {},
-      el('h2', { text: 'Settings' }),
+      panelTitle,
       el('button', {
         text: 'Reset all',
         onclick: () => {
@@ -357,6 +378,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function fretLabels(): PadLabel[] | null {
     if (watch || !settings.hints || !state.running) return null;
     if (lastDevice === 'pad' && curPad) return FRET_LABELS[padFamily()];
+    if (lastDevice === 'touch') return null;
     return (['lane1', 'lane2', 'lane3'] as Action[]).map((a) => ({ text: keyOf(a), color: '#f2f2f8' }));
   }
 
@@ -431,12 +453,10 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     el('button', {
       text: 'History',
       onclick: () => {
-        tab = 'history';
-        navSel = 0;
-        togglePanel(true);
+        openHistory();
       },
     }),
-    el('button', { text: 'Full screen', onclick: () => toggleFull() }),
+    ...(document.fullscreenEnabled ? [el('button', { text: 'Full screen', onclick: () => toggleFull() })] : []),
     el('button', { text: 'Close', onclick: () => closeGame() }),
   ];
   let actionSel = 0;
@@ -487,11 +507,17 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   let titleSel = 0;
   const titleHint = el('div', { class: 'hint' });
   function selectTitle(i: number) {
-    titleSel = (i + TITLE_ROWS.length) % TITLE_ROWS.length;
+    // The phone's screen has no row of actions: Menu opens the settings, B closes.
+    const n = TITLE_ROWS.length - (isPhone ? 1 : 0);
+    titleSel = (i + n) % n;
+    if (phone) phone.root.dataset.row = titleSel ? String(titleSel) : startSel ? 'watch' : 'start';
     TITLE_ROWS.forEach((r, j) => r.el.classList.toggle('sel', j === titleSel));
     actionBtns.forEach((b, j) => b.classList.toggle('sel', titleSel === TITLE_ROWS.length - 1 && j === actionSel));
     watchBtn.classList.toggle('sel', titleSel === 0 && startSel === 1);
     titleHint.textContent = TITLE_ROWS[titleSel].hint();
+    // With a gamepad the deck opens at the row the D-pad is on.
+    if (lastDevice === 'pad') phone?.show(titleSel === 2 ? 'world' : titleSel > 2 && titleSel < 6 ? 'ship' : 'home');
+    syncPhone();
     // The camera shows what the row is about: the world from afar, the ship from close by.
     if (world) world.shot = titleSel === 2 ? 'world' : titleSel > 2 && titleSel < 6 ? 'ship' : 'start';
   }
@@ -504,7 +530,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   );
   const titleEnter = () => (TITLE_ROWS[titleSel].enter || begin)();
   const titleLegend = el('div');
-  const title = el(
+  const desktopTitle = () =>
+    el(
     'div',
     { class: 'menu', hidden: '' },
     el(
@@ -518,13 +545,49 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     )
   );
 
+  /** The camera follows what the phone's deck shows, the way it follows the rows of the desktop menu. */
+  const DECK_ROW: Record<Deck, number> = { home: 0, world: 2, ship: 3 };
+  const phone = isPhone
+    ? phoneTitle({
+        el,
+        icon: (name) => icon(ICONS[name]),
+        mark,
+        track: titleTrack,
+        modes: modeBtns,
+        worlds: swatches,
+        hulls: hullBtns,
+        paints: paintBtns,
+        glows: glowBtns,
+        start: () => startRun(false),
+        watch: () => startRun(true),
+        close: () => closeGame(),
+        settings: () => openSettings(),
+        history: () => openHistory(),
+        skip: (d) => skipSong(d),
+        ship: (d) => cycle('hull', Object.keys(HULLS), d),
+        deck: (d) => selectTitle(DECK_ROW[d]),
+      })
+    : null;
+  const syncPhone = () =>
+    phone?.sync({
+      // A run can start on an ad too: the gems come with the song.
+      hasSong: !!song || inAd,
+      mode: MODES[settings.mode]?.hint || '',
+      world: settings.world === 'auto' ? 'A new one for every song' : themeById(settings.world).name,
+      worldHint: TITLE_ROWS[2].hint(),
+      ship: HULLS[settings.hull]?.name || '',
+      shipHint: HULLS[settings.hull]?.blurb || '',
+    });
+  const title = phone ? phone.root : desktopTitle();
+
   // Pause menu.
   const PAUSE: [string, string, () => void][] = [
     ['Resume', 'P', () => setPaused(false)],
     ['Settings', 'O', () => togglePanel(true)],
-    ['Full screen', 'F', () => toggleFull()],
+    // The Android app is full screen already.
+    ...(!document.fullscreenEnabled ? [] : ([['Full screen', 'F', () => toggleFull()]] as [string, string, () => void][])),
     ['Back to menu', '', () => toTitle()],
-    ['Close YouSurf', '', () => closeGame()],
+    [isPhone ? 'Back to YouTube Music' : 'Close YouSurf', '', () => closeGame()],
   ];
   let pauseSel = 0;
   const pauseBtns = PAUSE.map(([label, key, fn]) => el('button', { class: 'rowbtn', onclick: fn }, el('b', { text: label }), ...(key ? [el('kbd', { text: key })] : [])));
@@ -568,6 +631,13 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const hudCount = el('div', { class: 'count', hidden: '' }, hudCountN, el('span', { text: 'The road is filling up' }));
   const hudMsg = el('div', { class: 'msg', hidden: '' });
   const hudLegend = el('div', { class: 'hudlegend' });
+  // In the apps the player bar isn't on the screen: the song and its time are up here.
+  const nowTitle = el('b');
+  const nowArtist = el('span');
+  const nowLeft = el('time');
+  const nowFill = el('i');
+  const hudNow = el('div', { class: 'now', hidden: '' }, el('div', {}, nowTitle, nowLeft), nowArtist, el('div', { class: 'line' }, nowFill));
+  const marks = touchMarks();
   const hudSync = el('div', { class: 'sync', hidden: '' });
   const hudLvl = el('div', { class: 'lvl', hidden: '' });
   const rateThumb = () => {
@@ -586,6 +656,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const hud = el(
     'div',
     { class: 'hud', hidden: '' },
+    hudNow,
+    marks.root,
     hudCount,
     hudMsg,
     hudLegend,
@@ -611,12 +683,15 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     flashEl,
     toastEl
   );
-  const wrap = el('div', { class: 'root' }, launch, overlay);
+  const wrap = el('div', { class: isPhone ? 'root phone' : 'root' }, launch, overlay);
 
   const host = el('div', { id: opts.rootId || 'yousurf-root' });
   const root = host.attachShadow({ mode: 'open' });
-  root.append(el('style', { text: CSS }), wrap);
+  root.append(el('style', { text: isPhone ? CSS + PHONE_CSS : CSS }), wrap);
   document.documentElement.append(host);
+  // For 2.5 s after every touch YouTube Music drops clicks that land elsewhere, as ghosts of that touch. Next and Previous
+  // click its own buttons right after a tap on ours, so the page must not hear about touches in here.
+  for (const type of ['touchstart', 'touchend', 'touchcancel']) host.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
   loadFont();
 
   // A mouse click must not leave focus on a button, or Space would "click" it again mid-game.
@@ -650,7 +725,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function fitToPlayerBar() {
     const bar = document.querySelector('ytmusic-player-bar');
     const h = bar ? bar.getBoundingClientRect().height : 0;
-    overlay.style.setProperty('--bar', `${Math.round(h) || 72}px`);
+    // In the apps the game takes the whole window: the pause menu has the player's buttons.
+    overlay.style.setProperty('--bar', app ? '0px' : `${Math.round(h) || 72}px`);
   }
 
   // The interface is laid out for about 1400 x 800 and grows with bigger windows, up to 2x.
@@ -661,7 +737,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     ui = Math.round(Math.max(1, Math.min(2, r.width / 1400, r.height / 800)) * 100) / 100;
     overlay.style.setProperty('--ui', String(ui));
     // The menu is tall: in a low window it shrinks to fit instead of losing its first and last lines.
-    overlay.style.setProperty('--menu', String(Math.round(Math.max(0.6, Math.min(ui, r.height / 700)) * 100) / 100));
+    // On a phone held upright the width is what runs out.
+    overlay.style.setProperty('--menu', String(Math.round(Math.max(0.5, Math.min(ui, r.height / 700, r.width / 520)) * 100) / 100));
+    wrap.classList.toggle('narrow', r.width < 620);
   }).observe(overlay);
 
   function toggleFull() {
@@ -675,7 +753,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!s) {
       box.replaceChildren(
         el('div', { class: 'noart' }),
-        el('div', {}, el('div', { class: 't', text: 'Nothing is playing' }), el('div', { class: 'a', text: 'Start any song on YouTube Music first.' }))
+        el('div', {}, el('div', { class: 't', text: inAd ? 'An ad is playing' : 'Nothing is playing' }), el('div', { class: 'a', text: inAd ? 'The song comes right after it.' : 'Start any song on YouTube Music first.' }))
       );
       return;
     }
@@ -727,6 +805,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!GLOWS[settings.glow]) settings.glow = DEFAULTS.glow;
     if (typeof settings.mouse !== 'boolean') settings.mouse = DEFAULTS.mouse;
     if (settings.jump !== 'toggle') settings.jump = 'hold';
+    if (settings.touch !== 'drag') settings.touch = 'tap';
     settings.stick = Math.max(1, Math.min(10, Math.round(Number(settings.stick)) || 5));
     if (settings.stickMode !== 'analog') settings.stickMode = 'lanes';
     settings.binds = { ...DEFAULT_BINDS, ...(settings.binds || {}) };
@@ -818,6 +897,14 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const actionOf = (code: string) => ACTIONS.find(([a]) => settings.binds[a]?.includes(code))?.[0];
   /** First key of an action, as shown in hints. */
   const keyOf = (a: Action) => (settings.binds[a]?.[0] ? keyName(settings.binds[a][0]) : '');
+  const TOUCH_HELP: Record<Options['touch'], () => string> = {
+    tap: () =>
+      settings.air
+        ? 'Lower row: that lane on the road. Upper row: that lane in the air, hold to keep flying. Sliding the finger works too'
+        : 'Tap the left, middle or right of the screen to take that lane',
+    drag: () =>
+      settings.air ? 'The ship follows your finger. Raise the finger to fly, lower it to land. A tap with a second finger jumps' : 'The ship follows your finger from lane to lane',
+  };
   const jumpText = () => (settings.jump === 'toggle' ? 'Jump up, again to land' : 'Jump, hold to fly');
   /** The controls line in play, for the keyboard: steps and lanes both work. */
   function keyLegend(): Legend {
@@ -856,8 +943,23 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     ];
   };
 
+  /** Phone: one long page, and the tabs jump to its parts. Rows for devices that aren't there are left out. */
+  const phoneParts = () => TABS.filter((t) => t.id !== 'history');
+  const forPhone = (r: Row) => r.key !== 'mouse' && (!!curPad || !['stickMode', 'stick', 'rumble', 'jump'].includes(r.key));
+  const forDesktop = (r: Row) => !['touch', 'marks'].includes(r.key);
+
+  // Not scrollIntoView: that also moves the overlay around the page.
+  function jumpTo(id: string) {
+    const part = panelBody.querySelector<HTMLElement>(`[data-part=${id}]`);
+    if (part) panelBody.scrollTo({ top: panelBody.scrollTop + part.getBoundingClientRect().top - panelBody.getBoundingClientRect().top, behavior: 'smooth' });
+  }
+
   function renderPanel() {
-    tabsEl.replaceChildren(
+    panelTitle.textContent = isPhone && tab === 'history' ? 'History' : 'Settings';
+    tabsEl.hidden = isPhone && tab === 'history';
+    if (isPhone && tab !== 'history') {
+      tabsEl.replaceChildren(...phoneParts().map((t) => el('button', { text: t.label, onclick: () => jumpTo(t.id) })));
+    } else tabsEl.replaceChildren(
       ...TABS.map((t) =>
         el('button', {
           class: t.id === tab ? 'on' : '',
@@ -876,7 +978,13 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const scrollTop = panelBody.scrollTop;
     const rows: Node[] = [];
     navItems = [];
-    for (const item of TABS.find((t) => t.id === tab)!.rows) {
+    const parts = isPhone && tab !== 'history' ? phoneParts() : [TABS.find((t) => t.id === tab)!];
+    const items = parts.flatMap((t) => (isPhone && tab !== 'history' ? [t.label, ...t.rows.filter(forPhone)] : t.rows.filter(isPhone ? forPhone : forDesktop)));
+    for (const item of items) {
+      if (typeof item === 'string') {
+        rows.push(el('h3', { class: 'sect', 'data-part': parts.find((t) => t.label === item)!.id, text: item }));
+        continue;
+      }
       const help = typeof item.help === 'function' ? item.help() : item.help;
       const lbl = el('div', { class: 'lbl' }, item.label, ...(help ? [el('small', { text: help })] : []));
       const v = settings[item.key];
@@ -890,7 +998,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       } else if (item.type === 'seg') {
         const seg = el(
           'div',
-          { class: 'seg' },
+          { class: item.options!.length > 4 ? 'seg many' : 'seg' },
           ...item.options!.map(([val, text]) => {
             const b = el('button', { class: v === val ? 'on' : '', 'aria-pressed': String(v === val), text });
             b.addEventListener('click', () => setSetting(item.key, val as never));
@@ -934,7 +1042,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         });
       }
     }
-    if (tab === 'controls') {
+    if (tab === 'controls' && !isPhone) {
       const name = padName();
       const resetKeys = el('button', { class: 'reset-keys', text: 'Reset keys', onclick: () => setBinds({ ...DEFAULT_BINDS }) });
       rows.push(
@@ -1035,8 +1143,29 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         navItems.push({ el: clear, press: () => clear.click() });
       }
     }
-    if (tab === 'about') {
-      const version = ext?.runtime?.getManifest?.().version;
+    if (isPhone && tab !== 'history') {
+      let sure = false;
+      const reset = el('button', {
+        class: 'reset-keys',
+        text: 'Reset all settings',
+        onclick: () => {
+          if (!sure) {
+            sure = true;
+            reset.textContent = 'Tap again to reset them';
+            return;
+          }
+          Object.assign(settings, DEFAULTS);
+          applySettings();
+          save({ settings });
+          toast('Settings are back to defaults', 1800);
+        },
+      });
+      // Before the About part, which is the last heading.
+      rows.splice(rows.length - 1, 0, reset);
+      navItems.push({ el: reset, press: () => reset.click() });
+    }
+    if (tab === 'about' || (isPhone && tab !== 'history')) {
+      const version = app?.version() || ext?.runtime?.getManifest?.().version;
       rows.push(el('div', { class: 'row' }, el('div', { class: 'about' }, mark(), 'YouSurf'), el('small', { text: version ? `Version ${version}` : 'Development build' })));
       for (const { title: head, text, links } of ABOUT) {
         rows.push(
@@ -1115,11 +1244,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     togglePanel(true);
   }
 
+  function openHistory() {
+    tab = 'history';
+    navSel = 0;
+    togglePanel(true);
+  }
+
   function togglePanel(show: boolean = !!panel.hidden) {
     panel.hidden = !show;
     capture = null;
     gearBtn.classList.toggle('on', show);
     if (show) renderPanel();
+    if (show && isPhone) panelBody.scrollTop = 0;
   }
 
   // ---- HUD ------------------------------------------------------------------------
@@ -1144,12 +1280,20 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const flying = (items: Legend): Legend => (state.opts.air ? items : items.filter(([, text]) => !/^(Jump|Land)/.test(text)));
 
   /** Key hints everywhere follow the device used last, so an idle gamepad doesn't hide the keyboard hints. */
-  let lastDevice: 'keys' | 'pad' = 'keys';
+  let lastDevice: 'keys' | 'pad' | 'touch' = isPhone ? 'touch' : 'keys';
+  overlay.addEventListener('pointerdown', (e) => e.pointerType === 'touch' && (lastDevice = 'touch'), true);
   function updateLegends() {
+    onChange('touch', String(isPhone || lastDevice === 'touch'), () => wrap.classList.toggle('touch', isPhone || lastDevice === 'touch'));
+    onChange('padded', String(lastDevice === 'pad'), () => wrap.classList.toggle('padded', lastDevice === 'pad'));
+    const tapping = lastDevice === 'touch' && !watch;
+    onChange('marks', `${tapping} ${settings.touch} ${state.opts.air}`, () => {
+      marks.root.hidden = !tapping;
+      marks.set(settings.touch, state.opts.air);
+    });
     const usesPad = lastDevice === 'pad' && !!activePad();
     onChange('frets', (world ? 'w' : '') + JSON.stringify(fretLabels()), () => world?.setPadLabels(fretLabels()));
     const ctl = JSON.stringify([settings.binds, settings.jump, settings.stickMode, padFamily()]);
-    onChange('device', `${usesPad ? 'pad' : 'keys'}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''} ${ctl}`, () => {
+    onChange('device', `${usesPad ? 'pad' : lastDevice}${state.opts.air ? '' : ' road'}${watch ? ' watch' : ''} ${ctl}`, () => {
       const k = padKeys();
       const pauseKey = usesPad ? k.menu : keyOf('pause') || 'Esc';
       const [l, t, r, b] = faces();
@@ -1160,8 +1304,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         [[k.lt, k.rt], 'Song'],
         [[k.menu], 'Pause'],
       ];
+      hudLegend.hidden = tapping;
       hudLegend.replaceChildren(
-        legend(watch ? [[[], 'Visualizer: the ship flies itself'], [[pauseKey], 'Pause and menu']] : flying(usesPad ? padLegend : keyLegend()))
+        legend(watch ? [[[], 'Visualizer: the ship flies itself'], ...(lastDevice === 'touch' ? [] : ([[[pauseKey], 'Pause and menu']] as Legend))] : flying(usesPad ? padLegend : keyLegend()))
       );
       panelFoot.replaceChildren(
         legend(
@@ -1189,6 +1334,27 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     });
   }
 
+  const clockText = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  let nowDur = 0;
+  /** The song being heard and how much of it is left. The player is 3 s ahead of what is heard. */
+  function showNow() {
+    const s = heard || song;
+    hudNow.hidden = !app || state.paused || !s;
+    const v = engine.video;
+    if (hudNow.hidden || !s || !v) return;
+    setText(nowTitle, 'nowTitle', s.title);
+    setText(nowArtist, 'nowArtist', s.artist);
+    let pos = 0;
+    if (inAd) nowDur = 0;
+    else if (s.key !== song?.key) pos = nowDur; // the last seconds, while the player already has the next song
+    else {
+      if (Number.isFinite(v.duration)) nowDur = v.duration; // not known while the next song loads
+      pos = Math.max(0, Math.min(nowDur, v.currentTime - L));
+    }
+    setText(nowLeft, 'nowLeft', inAd ? 'Ad' : nowDur ? `-${clockText(nowDur - pos)}` : '');
+    onChange('nowPos', (nowDur ? pos / nowDur : 0).toFixed(3), () => (nowFill.style.transform = `scaleX(${nowDur ? pos / nowDur : 0})`));
+  }
+
   let lastCount = -1;
   let padHintUntil = 0;
   let barUntil = 0;
@@ -1200,7 +1366,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       pauseBtn.hidden = !state.running;
     });
     // The corner buttons belong to the run: the menus have their own, and in play they fade out until the mouse moves.
-    const barMode = !title.hidden || paused ? 'off' : !state.running || !panel.hidden || performance.now() < barUntil ? 'on' : 'idle';
+    const barMode = !title.hidden || paused ? 'off' : !state.running || !panel.hidden || lastDevice === 'touch' || performance.now() < barUntil ? 'on' : 'idle';
     onChange('bar', barMode, () => {
       bar.hidden = barMode === 'off';
       bar.classList.toggle('idle', barMode === 'idle');
@@ -1240,16 +1406,22 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     let msg = '';
     if (count) msg = '';
     else if (engine.blocked) msg = "Can't read the audio of this tab. Another audio extension may be in the way.";
-    else if (!state.paused && performance.now() / 1000 - state.lastNoteAt > 5) msg = 'Play a song to start surfing';
+    else if (!state.paused && performance.now() / 1000 - state.lastNoteAt > 5) msg = inAd ? 'An ad is playing. The gems come with the song.' : 'Play a song to start surfing';
     onChange('msg', msg, () => {
       hudMsg.hidden = !msg;
       hudMsg.textContent = msg;
     });
 
     // Controls line: for the first 20 s, and again for a while after a gamepad connects.
-    const left = Math.max(20 - since, (padHintUntil - performance.now()) / 1000);
+    const left = Math.max((lastDevice === 'touch' ? 11 : 20) - since, (padHintUntil - performance.now()) / 1000);
     const op = (state.opts.hints || watch) && left > 0 && !state.paused && !rating ? Math.min(1, left / 3) : 0;
     onChange('legendOp', op.toFixed(2), () => (hudLegend.style.opacity = op.toFixed(2)));
+    // Touch marks stay for the whole run, their words go with the controls line.
+    onChange('markOp', `${op.toFixed(2)} ${settings.marks} ${state.paused}`, () => {
+      marks.root.style.opacity = state.paused ? '0' : settings.marks ? '1' : op.toFixed(2);
+      marks.root.style.setProperty('--tips', op.toFixed(2));
+    });
+    showNow();
 
     hudRate.hidden = !rating || state.paused;
     if (rating) {
@@ -1303,7 +1475,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       }
       case 'milestone': {
         const r = canvas.getBoundingClientRect();
-        popup(`${state.combo} combo`, r.width / 2, r.height * 0.3, '#ffffff', true);
+        popup(`${state.combo} combo`, r.width / 2, r.height * (r.height > r.width ? 0.22 : 0.3), '#ffffff', true);
         rumble('milestone');
         break;
       }
@@ -1355,9 +1527,10 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function gameNow(dt: number) {
     const c = engine.ctx!;
     const raw = c.currentTime - L - (c.outputLatency || c.baseLatency || 0) + state.offset;
-    // Start, pause, a seek or a long hitch: take the audio time as it is.
-    if (state.paused || !(Math.abs(raw - clock - dt) < 0.06)) clock = raw;
-    else clock += dt + (raw - clock - dt) * damp(3, dt);
+    // Start, pause or a long hitch: take the audio time as it is. Android's audio moves in steps of up to 0.1 s,
+    // so a smaller difference is no reason to jump: that showed as a jerk of the whole road.
+    if (state.paused || !(Math.abs(raw - clock - dt) < 0.25)) clock = raw;
+    else clock += dt + (raw - clock - dt) * damp(2, dt);
     return clock;
   }
 
@@ -1431,7 +1604,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const busy = (p: PadData | null | undefined) => !!p && p.pressed.some(Boolean);
     // Racing wheels, flight sticks and the like report as gamepads too, often with a button or an axis
     // held at rest. Real controllers have the standard mapping, and the buttons here assume it: only those count.
-    const pool = pads.filter((p) => p.standard);
+    // Android only calls the pads it knows by name standard, and lays the others out the same way.
+    const pool = pads.filter((p) => p.standard || (isPhone && p.axes.length >= 4 && p.pressed.length >= 16));
     let gp = pool.find((p) => p.index === pad.index) || null;
     // With several controllers, the one whose buttons are pressed is the one in use.
     if (!busy(gp)) gp = pool.find(busy) || gp || pool[0] || null;
@@ -1628,12 +1802,14 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function openGame() {
     if (isOpen) return;
     isOpen = true;
+    app?.game(true);
     fitToPlayerBar();
     overlay.hidden = false;
     launch.hidden = true;
     if (!world) {
       try {
         world = new World(canvas, state);
+        world.phone = isPhone;
         appliedQuality = '';
         appliedTheme = world.theme.id;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1670,10 +1846,33 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     rating = null;
     world?.setHud({ visible: false, score: 0, best: 0, mult: 1, combo: 0, acc: 100 }, 0);
     actionSel = 0;
+    phone?.show('home');
     selectTitle(0);
     showMenu(title);
     fillTrack(titleTrack, song);
     applyWorld();
+  }
+
+  /** A run plays the whole song: back to its first second, and on if it was paused. Long mixes and podcasts keep their place. */
+  async function fromTheTop() {
+    const v = engine.video;
+    if (!v || adPlaying()) return;
+    if (v.currentTime > 0.5 && v.duration < 20 * 60) await rewind(v);
+    if (v.paused) v.play().catch(() => {});
+  }
+
+  /** Goes to the start of the song and waits until the player is really there. */
+  function rewind(v: HTMLMediaElement) {
+    return new Promise<void>((done) => {
+      const end = () => {
+        clearTimeout(timer);
+        v.removeEventListener('seeked', end);
+        done();
+      };
+      const timer = window.setTimeout(end, 1500);
+      v.addEventListener('seeked', end);
+      v.currentTime = 0;
+    });
   }
 
   async function begin() {
@@ -1697,6 +1896,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         'Try again'
       );
     }
+    await fromTheTop();
+    if (!isOpen) return;
     engine.setDelayed(true);
     const ctx = engine.ctx!;
     state.start(ctx.currentTime, ctx.currentTime);
@@ -1746,6 +1947,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function closeGame() {
     if (!isOpen) return;
     isOpen = false;
+    app?.game(false);
     endRun();
     togglePanel(false);
     cancelAnimationFrame(raf);
@@ -1782,18 +1984,21 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   /** From the pause menu or a gamepad: go to the next or the previous song. The portal for it opens by itself when the player switches. */
   async function skipSong(dir: number) {
     const btn = playerButton(dir);
-    const v = engine.video;
+    // Before the first run the engine has no video yet.
+    const v = engine.video || document.querySelector('video');
     if (!btn || !v) return toast("Can't reach the player's buttons. Use the player bar below.");
     const from = song?.key;
     // Late in a song the player's "previous" only rewinds it: start from zero so it really steps back.
-    if (dir < 0) v.currentTime = 0;
+    if (dir < 0 && !adPlaying()) await rewind(v);
     await setPaused(false);
     const t = engine.ctx ? engine.ctx.currentTime : NaN;
     btn.click();
+    // The player can be slow to notice that the song is at its start, and then only rewinds: ask once more.
+    if (dir < 0) window.setTimeout(() => song?.key === from && !adPlaying() && v.currentTime < 3 && btn.click(), 900);
     // Nothing to step to (the first song of the queue): the player starts this one again, so treat it as a restart.
     window.setTimeout(() => {
       if (isOpen && state.running && !paused && song?.key === from && Number.isNaN(portalAt) && !Number.isNaN(t)) openPortal(t, song);
-    }, 1200);
+    }, dir < 0 ? 2200 : 1200);
   }
 
   /** From the pause menu: play this song from the start. A portal marks the spot where it begins again. */
@@ -2086,7 +2291,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   setInterval(() => {
     const ad = adPlaying();
     if (ad && !inAd && isOpen && state.running) toast('Ad break: the gems come back with the music', 4000);
+    const adTurn = ad !== inAd;
     inAd = ad;
+    if (adTurn && isOpen && !song) renderSong();
     const shown = readSong();
     if (ad) {
       adKey = shown?.key || '';
@@ -2115,6 +2322,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       switchSong(prev, 0.37);
     }
     followSong(ad);
+    tellApp();
+    const text = isPhone && song ? 'Play in YouSurf' : 'YouSurf';
+    if (launchText.textContent !== text) launchText.textContent = text;
+    launch.classList.toggle('ready', isPhone && !!song);
+    // On the phone's player page the buttons are where the launcher would be: it goes above the cover.
+    if (isPhone && !isOpen) {
+      // The controls keep their place under the other pages too, so ask what is really on top there.
+      const controls = document.querySelector('ytmusic-player-controls');
+      const r = controls?.getBoundingClientRect();
+      const top = r?.height ? document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((n) => n !== host) : null;
+      launch.classList.toggle('up', !!top && !!controls?.contains(top));
+    }
     if (++tick % 4 === 0 && isOpen && state.running && engine.ctx?.state === 'running' && gate.hidden) {
       try {
         engine.attach(); // YouTube Music might swap the <video> element
@@ -2124,16 +2343,114 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     }
   }, 250);
 
+  /** Android: the song for the system's player. Sent on a change, or when the time is not where it should be by now. */
+  let told = '';
+  let toldPos = 0;
+  let toldAt = 0;
+  function tellApp() {
+    const v = engine.video || document.querySelector('video');
+    if (!app?.media || !v || !song) return;
+    const m: Media = { title: song.title, artist: song.artist, art: song.art, playing: !v.paused, position: 0, duration: Math.round(v.duration) || 0 };
+    const key = JSON.stringify(m);
+    const now = performance.now() / 1000;
+    const expected = toldPos + (m.playing ? (now - toldAt) * v.playbackRate : 0);
+    if (key === told && Math.abs(v.currentTime - expected) < 2) return;
+    told = key;
+    toldPos = m.position = v.currentTime;
+    toldAt = now;
+    app.media(JSON.stringify(m));
+  }
+
   // ---- input ----------------------------------------------------------------------
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!world || watch || !settings.mouse || !state.running || state.paused) return;
+    if (e.pointerType === 'touch' || !world || watch || !settings.mouse || !state.running || state.paused) return;
     const r = canvas.getBoundingClientRect();
     const sh = world.shipScreen();
     const x = e.clientX - r.left;
     const y = e.clientY - r.top;
     state.pointer(e.clientX, e.clientY, (x - sh.lane0) / sh.ppl, y < sh.y - sh.ppl * 0.6);
   });
+
+  // Touch, tapping: the screen is a grid. The third under the finger is the lane, the upper row is the same lane
+  // in the air, so a jump and a turn are one touch. Sliding the finger goes to the next field as well.
+  // Touch, dragging: the ship moves with the finger, and flies while the finger is held higher than it landed.
+  const SLIDE = 30;
+  /** `y`: the turning point, the lowest place on the road and the highest one in the air. */
+  let finger: { id: number; x: number; y: number; flying: boolean; cell: string; at: number } | null = null;
+  /** Dragging: a second finger holds the ship up. */
+  let second = -1;
+  const place = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { lane: Math.max(0, Math.min(2, Math.floor(((e.clientX - r.left) / r.width) * 3))), up: state.opts.air && r.bottom - e.clientY > markRow(r.height), w: r.width };
+  };
+  const light = () => marks.light(finger ? (settings.touch === 'drag' ? 'drag' : finger.cell) : '', finger?.x, finger?.y);
+  const letGo = () => {
+    if (finger?.flying) state.fly(false);
+    finger = null;
+    light();
+  };
+  const air = (on: boolean) => {
+    if (!finger || finger.flying === on) return;
+    finger.flying = on;
+    state.fly(on);
+    if (!on) state.land();
+  };
+  /** A lane is this many pixels of dragging: within the reach of a thumb on any screen. */
+  const lanePx = (w: number) => Math.max(56, Math.min(96, w * 0.19));
+  /** The lanes pull a little, so that the ship doesn't hang between two of them. */
+  const settle = (x: number) => x - Math.sin(x * Math.PI * 2) * 0.09;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || watch || !state.running || state.paused) return;
+    const drag = settings.touch === 'drag';
+    if (drag && finger) {
+      second = e.pointerId;
+      state.fly(false);
+      state.fly(true);
+      return;
+    }
+    const { lane, up } = place(e);
+    // Tapping: the newest finger steers, so two thumbs can take turns.
+    if (!up || drag) letGo();
+    finger = { id: e.pointerId, x: e.clientX, y: e.clientY, flying: false, cell: `${up ? 'u' : 'd'}${lane}`, at: state.targetX };
+    if (!drag) {
+      state.lane(lane);
+      state.fly(false);
+      if (up) air(true);
+      else state.land();
+    }
+    light();
+    // Last: a finger that is already gone can't be captured, and that must not cost the tap.
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!finger || e.pointerId !== finger.id || !state.running || state.paused) return;
+    const { lane, w } = place(e);
+    if (settings.touch === 'drag') {
+      // Past the outer lanes the finger pulls nothing, so the way back starts at once.
+      finger.at = Math.max(-1, Math.min(1, finger.at + (e.clientX - finger.x) / lanePx(w)));
+      state.drag(settle(finger.at));
+    } else if (lane !== Number(finger.cell[1])) state.lane(lane);
+    finger.x = e.clientX;
+    finger.y = finger.flying ? Math.min(finger.y, e.clientY) : Math.max(finger.y, e.clientY);
+    if (state.opts.air && Math.abs(finger.y - e.clientY) > SLIDE) {
+      finger.y = e.clientY;
+      air(!finger.flying);
+    }
+    finger.cell = `${finger.flying ? 'u' : 'd'}${lane}`;
+    light();
+  });
+  for (const type of ['pointerup', 'pointercancel'] as const)
+    canvas.addEventListener(type, (e) => {
+      if (e.pointerId === second) {
+        second = -1;
+        if (!finger?.flying) state.fly(false);
+      } else if (e.pointerId === finger?.id) {
+        letGo();
+        if (settings.touch === 'drag' && state.running) state.analog(null);
+      }
+    });
 
   /** A button of ours has keyboard focus: Enter and Space belong to it, not to the game. */
   function onOwnButton(e: KeyboardEvent) {
@@ -2161,7 +2478,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      lastDevice = 'keys';
+      if (!isPhone) lastDevice = 'keys';
       // Let a focused slider in the settings use its own arrow keys.
       const target = e.composedPath()[0] as HTMLElement | undefined;
       if (target && target.tagName === 'INPUT' && k.startsWith('Arrow')) return;
@@ -2254,6 +2571,38 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   } catch {
     // Not running as an extension (dev build).
   }
+
+  // The apps: the phone's Back button leads out step by step, and leaving the app pauses the game.
+  window.__ysBack = () => {
+    if (!isOpen) return false;
+    if (!panel.hidden) togglePanel(false);
+    else if (!state.running) phone?.back() || closeGame();
+    else if (paused) toTitle();
+    else setPaused(true);
+    return true;
+  };
+  let away = false;
+  window.__ysShow = () => (away = false);
+  // The system's player buttons, also from the lock screen and headphones.
+  window.__ysMedia = (what, at) => {
+    const v = engine.video || document.querySelector('video');
+    if (!v) return;
+    // Nobody sees the game now: it ends, and the song goes on as plain music.
+    if (away && isOpen && state.running && what !== 'pause') toTitle();
+    if (what === 'next' || what === 'prev') {
+      skipSong(what === 'next' ? 1 : -1).then(() => {
+        if (v.paused) v.play().catch(() => {});
+      });
+    } else if (what === 'seek') {
+      if (!adPlaying()) v.currentTime = at;
+    } else if (isOpen && state.running) setPaused(what === 'pause');
+    else if (what === 'pause') v.pause();
+    else v.play().catch(() => {});
+  };
+  window.__ysHide = () => {
+    away = true;
+    if (isOpen && state.running && !paused) setPaused(true);
+  };
 
   return { open: openGame, close: closeGame };
 }
