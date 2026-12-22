@@ -74,6 +74,8 @@ export class GameState {
   private overstay = 0;
   /** Notes in a row in the current lane. */
   private streak = 0;
+  /** The lane before the last lane change. */
+  private cameFrom = 1;
   private prevNote: Note | null = null;
   private lastBlockT = -1;
   /** Gems along a glide's arc: when the last one was placed and its lane. */
@@ -144,6 +146,7 @@ export class GameState {
     this.groundRun = 6;
     this.overstay = 0;
     this.streak = 0;
+    this.cameFrom = 1;
     this.prevNote = null;
     this.lastBlockT = -1;
     this.glideGemT = -1;
@@ -256,7 +259,7 @@ export class GameState {
     const cfg = this.cfg;
     const ev = this.track.front;
     // A rush is fast: fewer gems, so every one can still be reached.
-    if (ev === 'rush' && this.prevNote && n.t - this.prevNote.t < Math.max(0.32, cfg.minGap)) return;
+    if (ev === 'rush' && this.prevNote && n.t - this.prevNote.t < cfg.rushGap) return;
     this.placeNote(n, ev === 'glide' || ev === 'rush');
   }
 
@@ -310,10 +313,13 @@ export class GameState {
       if (gap < cfg.stepGap || (!calm && (this.streak < cfg.hold || (cfg.hold > 1 && air !== p.air)))) lane = p.lane;
       else if (Math.abs(lane - p.lane) > 1 && gap < cfg.farGap) lane = 1;
       if (calm && lane !== p.lane) {
-        if (gap < 0.45) lane = p.lane;
+        if (gap < cfg.calmGap) lane = p.lane;
         else if (Math.abs(lane - p.lane) > 1) lane = 1;
       }
     }
+    // A steady beat is one band again and again: without this it would be one long line in one lane.
+    if (p && lane === p.lane && this.streak >= cfg.maxRun + (gap < cfg.turnGap ? 2 : 0)) lane = this.turnFrom(p.lane, !calm && gap >= cfg.farGap);
+    if (p && lane !== p.lane) this.cameFrom = p.lane;
     this.streak = p && lane === p.lane ? this.streak + 1 : 1;
 
     for (const o of this.notes) {
@@ -337,6 +343,13 @@ export class GameState {
     }
   }
 
+  /** Another lane to go to: mostly on across the road, sometimes back. `far`: there is time to cross two lanes. */
+  private turnFrom(lane: number, far: boolean): number {
+    if (lane !== 1) return far && Math.random() < 0.35 ? 2 - lane : 1;
+    const on = this.cameFrom === 1 ? (Math.random() < 0.5 ? 0 : 2) : 2 - this.cameFrom;
+    return Math.random() < 0.7 ? on : 2 - on;
+  }
+
   addFrame(f: Frame) {
     this.frames.push(f);
     if (this.frames.length > 600) this.frames.splice(0, this.frames.length - 600);
@@ -351,7 +364,7 @@ export class GameState {
     if (t - this.glideGemT < 0.3) return;
     if (this.notes.some((o) => Math.abs(o.t - t) < 0.2)) return;
     if (this.glideCount === 0) this.glideLane = this.prevNote ? this.prevNote.lane : 1;
-    else if (this.glideCount % 4 === 0) {
+    else if (this.glideCount % this.cfg.glideRun === 0) {
       const l = this.glideLane;
       this.glideLane = l === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1;
     }

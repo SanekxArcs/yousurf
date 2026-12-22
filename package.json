@@ -1,6 +1,6 @@
 {
   "name": "yousurf",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Chill rhythm runner that builds its road from the song you play on YouTube Music",

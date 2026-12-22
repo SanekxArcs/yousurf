@@ -151,7 +151,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         { key: 'mode', label: 'Difficulty', type: 'seg', options: Object.entries(MODES).map(([k, m]): [string, string] => [k, m.label]), help: () => MODES[settings.mode]?.hint },
         { key: 'air', label: 'Upper level', help: 'Floating gems: jump or fly to catch them. Off: no jumping, the ship stays on the road', type: 'toggle' },
         { key: 'gates', label: 'Barriers', help: 'Auto: only in Hard', type: 'seg', options: [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']] },
-        { key: 'density', label: 'Notes', type: 'seg', options: [['few', 'Fewer'], ['normal', 'Normal'], ['many', 'More']] },
+        { key: 'density', label: 'Notes', help: () => (MODES[settings.mode]?.all ? 'Insane always plays every note' : undefined), type: 'seg', options: [['few', 'Fewer'], ['normal', 'Normal'], ['many', 'More']] },
         { key: 'speed', label: 'Speed', type: 'seg', options: [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']] },
         { key: 'layouts', label: 'Shuffle lanes', help: 'New lane layout every 16 notes', type: 'toggle' },
         { key: 'rate', label: 'Rate songs at portals', help: 'Fly through the left side to like the song that ends, the right side to dislike it, the middle to do nothing', type: 'toggle' },
@@ -685,6 +685,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     // Note density: a higher threshold and longer gaps mean fewer notes. The visualizer lets nearly every onset through.
     const dens = watch
       ? { dk: -0.55, gap: 0.6 }
+      : base.all
+      ? { dk: 0, gap: 1 }
       : { few: { dk: 0.45, gap: 1.4 }, normal: { dk: 0, gap: 1 }, many: { dk: -0.35, gap: 0.75 } }[eff.density] || { dk: 0, gap: 1 };
     Object.assign(engine.config, {
       k: base.k + dens.dk,
