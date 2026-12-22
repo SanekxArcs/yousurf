@@ -35,6 +35,10 @@ Built with [WXT](https://wxt.dev), TypeScript and [three.js](https://threejs.org
   </tr>
 </table>
 
+![The eight ships](docs/screenshots/ships.jpg)
+
+Eight ships, each with a part that moves with the music: Dart, Manta, Needle, Talon, Biplane, Paper, Halo and Vinyl.
+
 ![Score and multiplier flying beside the ship](docs/screenshots/hud.jpg)
 
 No corner HUD: score and multiplier fly beside the ship, a ring around the multiplier shows how close the next one is, and the light bars on the wings fill towards the next multiplier.
@@ -69,7 +73,17 @@ Then in `chrome://extensions` turn on **Developer mode**, **Load unpacked** and 
 - **Worlds**, solid low-poly and lit by a sun, planet or moon: Golden mesas (red rock and long shadows), Above the clouds (a bright morning over a sea of clouds), Cosmos (an asteroid field by a ringed planet), Night city and Aurora (snow peaks and ice shards under northern lights). Each has its own lane colors, sky, landscape, road pattern and arch shape. Auto gives every song its own world.
 - **Difficulty**: Easy keeps few gems in long calm lines and moves one lane at a time; Medium has more gems and shorter lines; Hard is dense, jumps between lanes and adds barriers to dodge or jump over.
 - **Visualizer** (Watch in the title menu, `V`, or X on a gamepad): the ship flies itself on Hard, at full speed, with nearly every onset turned into a gem. It takes every gem, rises for the floating ones and hops over barriers. Good as a screensaver for your playlist. Its scores are not saved as bests, and your own settings come back when you return to the menu.
-- **Your ship**: three hulls (Dart, Manta, Needle), six paints and the color of its lights (fixed, or the color of the last gem). The camera circles the ship in the menu so you see each change.
+- **Your ship**: eight hulls, six two-tone paints and the color of its lights (fixed, or the color of the last gem). Each hull has a part that moves with the music:
+  - **Dart**: a jet that folds its wings back in a rush.
+  - **Manta**: a ray that flaps to the bass and drags a glowing tail.
+  - **Needle**: a long racer whose engine opens on every kick.
+  - **Talon**: four claws that spread as the multiplier grows.
+  - **Biplane**: the propeller follows the volume, the pilot's scarf takes the color of your lights.
+  - **Paper**: a paper plane folded from sheet music.
+  - **Halo**: a pod inside a gyroscope that spins up with the volume.
+  - **Vinyl**: a flying turntable with the cover of the song as its label.
+
+  The camera circles the ship in the menu so you see each change.
 - **Light show**: gates you fly through with lights in the color of the last beat, light beams flashing with bass, mids and highs, and an equalizer along both edges of the road. The picture gets richer as the multiplier grows, and loses its color for a moment when a long combo breaks.
 - **Results** when you pass the portal to the next song: grade S / A / B / C / D by accuracy, score, best combo and "New best!". Best score per song is saved.
 - **Play styles mix freely**: step with the arrows or jump straight to a lane with 1 2 3, Guitar Hero style, and switch any time mid-song. On a gamepad X, Y and B are the frets for lanes 1, 2 and 3 while the stick and D-pad steer too. Each pad on the road shows its key or button (the shapes on a PlayStation controller, the letters on a Switch Pro). Every key can be changed.
@@ -123,7 +137,7 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - `entrypoints/`: WXT entrypoints (background, the game content script and a small page-world bridge for gamepads)
 - `src/audio/engine.ts`: audio capture, delay line, onset detection
 - `src/game/`: rules, state and the visualizer autopilot (`state.ts`), the road profile (`track.ts`), tuning and options (`config.ts`)
-- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
+- `src/render/`: the three.js world. `world.ts` owns the camera, ship and post-processing; `themes.ts` describes the worlds; `air.ts` is the sky color that everything fades into and reflects; `gates.ts` builds the gates and rocks; `ships.ts` builds the ships; `sky.ts`, `road.ts`, `scenery.ts`, `notes.ts`, `fx.ts`, `hud.ts` (score plates) and `portal.ts` (song change) and `events.ts` (tunnel rings, rush streaks) are the parts of the scene; `space.ts` places things on the road; `assets.ts` has procedural geometry, the ship hulls, paints and lights
 - `src/ui/`: overlay, menus, settings, input (`overlay.ts`), styles (`styles.ts`) and the gamepad bridge protocol (`padbridge.ts`)
 - `dev/`: a one-file bundle for injecting into an open YouTube Music tab while developing (`npm run dev:serve`), and a page with a made-up song for working on the game without YouTube Music (`npm run dev:demo`)
 - `docs/screenshots/`: the pictures in this README

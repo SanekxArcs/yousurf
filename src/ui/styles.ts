@@ -144,6 +144,12 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .world:hover { transform: scale(1.06); }
 .world.on { outline: 2px solid var(--text); outline-offset: 3px; }
 
+.hulls { display: flex; gap: 2px; margin-left: -5px; }
+.hull { width: 46px; height: 37px; padding: 0; border-radius: 9px; opacity: .72; transition: transform .12s, opacity .12s; }
+.hull canvas { position: static; display: block; width: 46px; height: 33px; }
+.hull:hover { opacity: 1; transform: scale(1.08); }
+.hull.on { opacity: 1; background: rgba(255,255,255,.14); box-shadow: inset 0 -3px 0 var(--l1); }
+
 .go { display: inline-flex; align-items: center; gap: 14px; align-self: flex-start; height: 58px; padding: 0 20px 0 28px; border-radius: 14px;
   background: var(--text); color: var(--ink); font: 700 19px/1 var(--display); letter-spacing: -.02em; transition: transform .12s; }
 .go:hover { transform: translateY(-2px); }

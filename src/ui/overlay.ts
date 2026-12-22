@@ -7,7 +7,7 @@ import { AudioEngine } from '../audio/engine';
 import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, damp } from '../game/config';
 import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
 import { GameState, type Note } from '../game/state';
-import { GLOWS, HULLS, PAINTS } from '../render/assets';
+import { GLOWS, HULLS, PAINTS, drawShipIcon } from '../render/ships';
 import { THEMES, themeById, themeForSong, type Theme } from '../render/themes';
 import { World } from '../render/world';
 import type { PadLabel } from '../render/road';
@@ -350,7 +350,17 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     }
     return b;
   });
-  const hullBtns = pick('hull', Object.keys(HULLS), (id) => el('button', { 'data-hull': id, text: HULLS[id].name }));
+  const hullBtns = pick('hull', Object.keys(HULLS), (id) => {
+    const c = el('canvas', { width: '92', height: '66' });
+    return el('button', { class: 'hull', 'data-hull': id, title: HULLS[id].name, 'aria-label': HULLS[id].name }, c);
+  });
+  /** Pictures of the hulls in the chosen paint. */
+  let iconPaint = '';
+  const drawHulls = () => {
+    if (iconPaint === settings.paint) return;
+    iconPaint = settings.paint;
+    for (const b of hullBtns) drawShipIcon(b.firstChild as HTMLCanvasElement, b.dataset.hull!, settings.paint);
+  };
   const paintBtns = pick('paint', Object.keys(PAINTS), (id) => dot(PAINTS[id].name, PAINTS[id].color));
   const glowBtns = pick('glow', Object.keys(GLOWS), (id) => dot(GLOWS[id].name, GLOWS[id].color));
   const titleTrack = el('div', { class: 'track' });
@@ -402,7 +412,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         return song ? `Auto picks ${t.name} for this song, and a new world after every portal` : 'Auto picks a world for every song';
       },
     },
-    { el: optRow('Ship', el('div', { class: 'seg' }, ...hullBtns)), move: (d) => cycle('hull', Object.keys(HULLS), d), hint: () => `${HULLS[settings.hull]?.name}: ${HULLS[settings.hull]?.blurb}` },
+    { el: optRow('Ship', el('div', { class: 'hulls' }, ...hullBtns)), move: (d) => cycle('hull', Object.keys(HULLS), d), hint: () => `${HULLS[settings.hull]?.name}: ${HULLS[settings.hull]?.blurb}` },
     { el: optRow('Paint', el('div', { class: 'dots' }, ...paintBtns)), move: (d) => cycle('paint', Object.keys(PAINTS), d), hint: () => `${PAINTS[settings.paint]?.name} paint` },
     {
       el: optRow('Lights', el('div', { class: 'dots' }, ...glowBtns)),
@@ -615,6 +625,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
 
   function renderSong() {
+    world?.setCover(song?.art || '');
     if (!title.hidden) fillTrack(titleTrack, song);
     if (!pauseMenu.hidden) fillTrack(pauseTrack, song);
     if (!title.hidden) selectTitle(titleSel);
@@ -628,6 +639,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   let appliedTheme = '';
   function applyWorld() {
+    world?.setCover(song?.art || '');
     const t = currentTheme();
     t.lanes.forEach((c, i) => wrap.style.setProperty(`--l${i}`, c));
     if (world && appliedTheme !== t.id) {
@@ -669,6 +681,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       world.setQuality(settings.quality);
     }
     world?.setShip(settings.hull, settings.paint, settings.glow);
+    drawHulls();
     applyWorld();
     const mark = (btns: HTMLElement[], v: string) => btns.forEach((b) => b.classList.toggle('on', b.dataset.v === v));
     mark(modeBtns, settings.mode);

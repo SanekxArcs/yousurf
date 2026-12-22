@@ -11,7 +11,8 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { GameState, Note } from '../game/state';
 import { AIR_Y, CAM_BACK, ORB_Y, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
 import { setAir } from './air';
-import { GLOWS, HULLS, PAINTS, makeEnvironment, radialTexture, shipGeometry } from './assets';
+import { makeEnvironment } from './assets';
+import { Ship } from './ships';
 import { Hud3D, type HudData } from './hud';
 import { Portal, type SongSign } from './portal';
 import { Fx } from './fx';
@@ -91,20 +92,9 @@ export class World {
   private events: RoadEvents;
   private parts: Part[];
 
-  private ship = new THREE.Group();
-  private hull = '';
-  private bodyMat = new THREE.MeshStandardMaterial({ flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.7 });
-  private trimMat = new THREE.MeshStandardMaterial({ color: 0x1b2030, metalness: 0.7, roughness: 0.4, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.8 });
-  private canopyMat = new THREE.MeshStandardMaterial({
-    color: 0x14202e, emissive: col('#5ee7ff', 0.12), metalness: 0.9, roughness: 0.08, flatShading: true, side: THREE.DoubleSide, envMapIntensity: 0.6,
-  });
-  private shipGlowMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  /** Fixed color of the ship's lights; null = the color of the last gem. */
-  private glowColor: THREE.Color | null = null;
-  /** Combo meter on the wings: bars and how many are lit (0..10). */
-  private meterMats: THREE.MeshStandardMaterial[] = [];
+  private ship = new Ship();
+  /** How many bars of the combo meter on the ship are lit (0..10). */
   private meterLit = 0;
-  private tint = new THREE.Color();
   /** Title menu: the camera comes round to show the ship. 0 = chase view, 1 = showroom. */
   showroom = false;
   shot: Shot = 'start';
@@ -112,7 +102,6 @@ export class World {
   private show = 0;
   private sun = new THREE.DirectionalLight();
   private hemi = new THREE.HemisphereLight();
-  private engine: THREE.Sprite;
   private lastPy = 0;
   private tips = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   private local = new THREE.Quaternion();
@@ -171,12 +160,7 @@ export class World {
     this.events = new RoadEvents(sp, this.scene);
     this.parts = [this.road, this.scenery, this.notes, this.fx, this.hud, this.portal, this.events, this.sky];
 
-    // Ship: faceted metal lit by the sun; its exhausts and wing lights take the color of the last gem.
-    this.engine = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: radialTexture(), color: col('#ffffff', 1), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
-    );
-    this.setShip('dart', 'steel', 'auto');
-    this.scene.add(this.ship);
+    this.scene.add(this.ship.group);
 
     this.setTheme(THEMES[0]);
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -207,34 +191,14 @@ export class World {
     for (const p of this.parts) p.setTheme(theme);
   }
 
-  /** Builds the ship the player chose: hull shape, paint and the color of its lights. */
+  /** Hull, paint and light color of the ship. */
   setShip(hull: string, paint: string, glow: string) {
-    if (hull !== this.hull) {
-      this.hull = hull;
-      for (const c of [...this.ship.children]) {
-        this.ship.remove(c);
-        if (c instanceof THREE.Mesh) c.geometry.dispose();
-      }
-      for (const m of this.meterMats) m.dispose();
-      const sg = shipGeometry(hull);
-      this.meterMats = sg.meter.map(() => new THREE.MeshStandardMaterial({ color: 0x1a1d28, metalness: 0.3, roughness: 0.5 }));
-      this.engine.position.set(...sg.exhaust);
-      this.ship.add(
-        new THREE.Mesh(sg.body, this.bodyMat),
-        new THREE.Mesh(sg.trim, this.trimMat),
-        new THREE.Mesh(sg.canopy, this.canopyMat),
-        new THREE.Mesh(sg.glow, this.shipGlowMat),
-        ...sg.meter.map((g, i) => new THREE.Mesh(g, this.meterMats[i])),
-        this.engine
-      );
-      for (const m of this.ship.children) m.castShadow = m.receiveShadow = m instanceof THREE.Mesh && (m.material === this.bodyMat || m.material === this.trimMat);
-    }
-    const p = PAINTS[paint] || PAINTS.steel;
-    this.bodyMat.color.set(p.color);
-    this.bodyMat.metalness = p.metal;
-    this.bodyMat.roughness = p.rough;
-    const g = (GLOWS[glow] || GLOWS.auto).color;
-    this.glowColor = g ? new THREE.Color(g) : null;
+    this.ship.set(hull, paint, glow);
+  }
+
+  /** The cover of the song that is playing, for the ship that carries it. */
+  setCover(url: string) {
+    this.ship.setCover(url);
   }
 
   /** Score, combo and the rest for the plates beside the ship; `meter` is how many wing bars are lit (0..10). */
@@ -458,7 +422,7 @@ export class World {
     this.at(now + Math.min(1.6, 13 / sp.speed), 0, 0, this.sun.target.position);
     this.sun.position.copy(sp.sunDir).multiplyScalar(60).add(this.sun.target.position);
 
-    this.updateShip(now, dt);
+    this.updateShip(now, dt, rush);
     for (const p of this.parts) p.update(dt, idle);
 
     this.bloom.strength = 0.2 + st.drop * 0.1 + st.pulse * 0.03 + rush * 0.08 + sp.flow * 0.06;
@@ -470,42 +434,31 @@ export class World {
     else this.renderer.render(this.scene, this.camera);
   }
 
-  private updateShip(now: number, dt: number) {
+  private updateShip(now: number, dt: number, rush: number) {
+    const ship = this.ship.group;
     const { sp } = this;
     const st = this.state;
     const bob = Math.sin(now * 3) * 0.03 + st.lvl.low * 0.04;
     const s = sp.atT(now, this.s1);
-    sp.place(s, st.px, SHIP_Y + bob + st.py * AIR_Y, this.ship.position);
+    sp.place(s, st.px, SHIP_Y + bob + st.py * AIR_Y, ship.position);
     // Follow the road's slope and bend, bank with lane changes, lean into bends, nose up while climbing.
     const turn = (sp.atT(now + 0.25, this.s0).hd - s.hd) * 6;
     const roll = clamp(-st.vx * 0.22 - turn, -0.65, 0.65);
     const climb = dt > 0 ? (st.py - this.lastPy) / dt : 0;
     this.lastPy = st.py;
-    sp.orient(s, this.ship.quaternion);
-    this.ship.quaternion.multiply(this.local.setFromEuler(this.euler.set(clamp(climb * 0.12, -0.35, 0.35), 0, roll)));
-    this.tint.set(this.theme.lanes[st.glowC]);
-    if (this.glowColor) this.tint.copy(this.glowColor);
-    this.shipGlowMat.color.copy(this.tint).multiplyScalar(1.25 + st.pulse * 0.6);
-    // Combo meter: the lit bars shine in the same color, the rest stay dark.
-    for (let i = 0; i < this.meterMats.length; i++) {
-      const on = i < this.meterLit;
-      const m = this.meterMats[i];
-      m.emissive.copy(this.tint).multiplyScalar(on ? 0.85 + st.pulse * 0.5 : 0);
-      m.color.set(on ? 0x30343f : 0x1a1d28);
-    }
-    (this.engine.material as THREE.SpriteMaterial).color.copy(this.shipGlowMat.color).multiplyScalar(0.35);
-    this.engine.scale.setScalar(0.2 + st.lvl.rms * 0.3 + Math.random() * 0.02);
+    sp.orient(s, ship.quaternion);
+    ship.quaternion.multiply(this.local.setFromEuler(this.euler.set(clamp(climb * 0.12, -0.35, 0.35), 0, roll)));
+    const { low, rms } = st.lvl;
+    this.ship.update(
+      { time: sp.time, dt, pulse: st.pulse, bass: clamp(low, 0, 1), loud: clamp(rms, 0, 1), rush: Math.max(rush, st.drop * 0.5), flow: sp.flow, bank: st.vx },
+      this.theme.lanes[st.glowC],
+      this.meterLit
+    );
     // Light trails: they draw every lane change in the air.
-    this.ship.updateMatrixWorld();
-    const h = HULLS[this.hull];
-    const e = this.engine.position;
-    const w = h.wing;
-    this.tips[0].set(-w.span - 0.02, -0.01, w.tipB);
-    this.tips[1].set(w.span + 0.02, -0.01, w.tipB);
-    this.tips[2].copy(e);
-    for (const p of this.tips) p.applyMatrix4(this.ship.matrixWorld).add(sp.O);
-    this.v3.set(1, 0, 0).applyQuaternion(this.ship.quaternion);
-    this.fx.trails.update(now, this.tips, this.v3, this.shipGlowMat.color, st.running ? 0.5 + sp.flow * 0.6 + st.pulse * 0.3 : 0.3, sp.O);
+    ship.updateMatrixWorld();
+    this.tips.forEach((p, i) => this.ship.tip(i, p).add(sp.O));
+    this.v3.set(1, 0, 0).applyQuaternion(ship.quaternion);
+    this.fx.trails.update(now, this.tips, this.v3, this.ship.glow, st.running ? 0.5 + sp.flow * 0.6 + st.pulse * 0.3 : 0.3, sp.O);
   }
 
   dispose() {
