@@ -63,9 +63,14 @@ const COVER = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" wid
 const PAGE = `<!doctype html><meta charset="utf-8"><title>YouSurf demo</title>
 <style>body{margin:0;background:#0c0c0f;color:#ddd;font:14px system-ui}ytmusic-player-bar{position:fixed;left:0;right:0;bottom:0;height:72px;background:#1c1c20;display:flex;align-items:center;gap:14px;padding:0 20px;box-sizing:border-box}img{width:44px;height:44px;border-radius:4px}</style>
 <video src="/song.wav" loop></video>
+<div id="movie_player"></div><ytmusic-app></ytmusic-app>
 <ytmusic-player-bar><button class="previous-button">Prev</button><button id="play">Play</button><button class="next-button">Next</button><img src="/cover.svg" alt=""><div><div class="title">Demo Sunrise</div><div class="byline">YouSurf Studio</div></div></ytmusic-player-bar>
 <script>
 const v=document.querySelector('video'),names=['Demo Sunrise','Second Wind','Night Drive','Cold Water'];let i=0;
+// Stand-ins for the parts of YouTube Music that ratings go through; what was sent is kept in window.ratings.
+window.ratings=[];
+document.getElementById('movie_player').getVideoData=()=>({video_id:'demo-'+i});
+document.querySelector('ytmusic-app').networkManager={fetch:async(path,body)=>{ratings.push([path,body.target.videoId]);console.log('rated',path,body.target.videoId)}};
 const go=d=>{i=(i+d+names.length)%names.length;document.querySelector('.title').textContent=names[i];v.currentTime=0;v.play()};
 document.getElementById('play').onclick=()=>v.paused?v.play():v.pause();
 document.querySelector('.previous-button').onclick=()=>go(-1);document.querySelector('.next-button').onclick=()=>go(1);

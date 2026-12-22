@@ -69,6 +69,11 @@ export const CAM_BACK = 3.4; // camera distance behind the ship
 export const STRIPE = 1.6; // road stripe length
 export const TAIL = 1.4; // seconds of road drawn past the spawn point, fading into fog
 
+/** The rating at a portal: this many seconds before it the road is clear and the outer lanes mean like and dislike. */
+export const RATE_T = 2.6;
+/** Colors of the like and the dislike lane. */
+export const RATE_COLORS = ['#35e07f', '#ff4659'];
+
 export type Action = 'left' | 'right' | 'lane1' | 'lane2' | 'lane3' | 'jump' | 'land' | 'pause';
 export type Binds = Record<Action, string[]>;
 export const ACTIONS: [Action, string][] = [
@@ -117,6 +122,8 @@ export interface Options {
   glow: string;
   quality: 'high' | 'low';
   hints: boolean;
+  /** Portals between songs: the left lane likes the song that ends, the right lane dislikes it. */
+  rate: boolean;
   /** Mouse steering: left or right of the ship picks the lane, above it flies. */
   mouse: boolean;
   /** Key codes (KeyboardEvent.code) for each action, up to two each. */
@@ -153,6 +160,7 @@ export const DEFAULTS: Options = {
   glow: 'auto',
   quality: 'high',
   hints: true,
+  rate: true,
   mouse: true,
   binds: DEFAULT_BINDS,
   jump: 'hold',

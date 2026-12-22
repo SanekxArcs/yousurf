@@ -4,8 +4,10 @@
  * DOM is built with createElement: YouTube enforces Trusted Types, so no innerHTML.
  */
 import { AudioEngine } from '../audio/engine';
-import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, damp } from '../game/config';
+import { ACTIONS, type Action, type Binds, CAM_BACK, DEFAULTS, DEFAULT_BINDS, MODES, OLD_MODES, type Options, RATE_COLORS, RATE_T, damp } from '../game/config';
 import { PAD_ASK, PAD_REPLY, PAD_RUMBLE, type PadData, type RumbleFx, livePads, playRumble, snapshot } from './padbridge';
+import { currentVideoId, rateVideo } from './ratebridge';
+import { THUMB } from './thumb';
 import { GameState, type Note } from '../game/state';
 import { GLOWS, HULLS, PAINTS, drawShipIcon } from '../render/ships';
 import { THEMES, themeById, themeForSong, type Theme } from '../render/themes';
@@ -14,7 +16,8 @@ import type { PadLabel } from '../render/road';
 import { loadFont } from './font';
 import { CSS } from './styles';
 
-type Song = { key: string; title: string; artist: string; art: string };
+/** `id`: the video id, known once the player has stayed on the song for a moment. */
+type Song = { key: string; title: string; artist: string; art: string; id?: string };
 type Props = Record<string, string | number | boolean | EventListener>;
 type Legend = [string[], string][];
 
@@ -151,6 +154,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         { key: 'density', label: 'Notes', type: 'seg', options: [['few', 'Fewer'], ['normal', 'Normal'], ['many', 'More']] },
         { key: 'speed', label: 'Speed', type: 'seg', options: [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']] },
         { key: 'layouts', label: 'Shuffle lanes', help: 'New lane layout every 16 notes', type: 'toggle' },
+        { key: 'rate', label: 'Rate songs at portals', help: 'Fly through the left side to like the song that ends, the right side to dislike it, the middle to do nothing', type: 'toggle' },
       ],
     },
     {
@@ -515,6 +519,18 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const hudLegend = el('div', { class: 'hudlegend' });
   const hudSync = el('div', { class: 'sync', hidden: '' });
   const hudLvl = el('div', { class: 'lvl', hidden: '' });
+  const rateThumb = () => {
+    const svg = icon(THUMB);
+    svg.classList.add('thumb');
+    return svg;
+  };
+  const rateName = el('b');
+  const rateSides = [
+    el('span', { class: 'like' }, rateThumb(), 'Like'),
+    el('span', { class: 'skip', text: 'No rating' }),
+    el('span', { class: 'dislike' }, 'Dislike', rateThumb()),
+  ];
+  const hudRate = el('div', { class: 'rate', hidden: '' }, rateName, el('div', {}, ...rateSides));
   const pops = el('div');
   const hud = el(
     'div',
@@ -524,6 +540,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     hudLegend,
     hudSync,
     hudLvl,
+    hudRate,
     pops
   );
 
@@ -1092,8 +1109,15 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
     // Controls line: for the first 20 s, and again for a while after a gamepad connects.
     const left = Math.max(20 - since, (padHintUntil - performance.now()) / 1000);
-    const op = (state.opts.hints || watch) && left > 0 && !state.paused ? Math.min(1, left / 3) : 0;
+    const op = (state.opts.hints || watch) && left > 0 && !state.paused && !rating ? Math.min(1, left / 3) : 0;
     onChange('legendOp', op.toFixed(2), () => (hudLegend.style.opacity = op.toFixed(2)));
+
+    hudRate.hidden = !rating || state.paused;
+    if (rating) {
+      setText(rateName, 'rateName', rating.title);
+      const side = state.side();
+      onChange('rateSide', String(side), () => rateSides.forEach((s, i) => s.classList.toggle('on', i - 1 === side)));
+    }
 
     hudSync.hidden = performance.now() > syncShownUntil;
     if (!hudSync.hidden) {
@@ -1229,7 +1253,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   // ---- gamepad ------------------------------------------------------------------
 
-  const pad = { prev: {} as Record<string, boolean>, held: {} as Record<string, number>, stick: false, zone: 0, index: -1, quietUntil: 0 };
+  const pad = { prev: {} as Record<string, boolean>, held: {} as Record<string, number>, stick: false, zone: 0, index: -1, quietUntil: 0, letGo: false };
   /** The gamepad in use this frame. */
   let curPad: PadData | null = null;
   /** Whether it was read through the page's world (see padbridge.ts). */
@@ -1392,6 +1416,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (start) setPaused(true);
     if (down('left', pressed(14))) state.move(-1);
     if (down('right', pressed(15))) state.move(1);
+    if (Math.abs(ax) <= 0.42 - sens * 0.3) pad.letGo = false;
     if (settings.stickMode !== 'analog') {
       // Held left: lane 1, held right: lane 3, at rest: the middle. Only a change of zone moves the ship,
       // so the D-pad and the fret buttons still work while the stick rests. A small gap keeps the edge from flickering.
@@ -1405,6 +1430,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         pad.zone = z;
         state.lane(z + 1);
       }
+    } else if (pad.letGo && Math.abs(ax) > 0.42 - sens * 0.3) {
+      // Held since before the rating began: that was for a gem, not for a like.
     } else if (Math.abs(ax) > 0.42 - sens * 0.3) {
       const dz = 0.42 - sens * 0.3;
       const x = Math.sign(ax) * Math.min(1, Math.pow((Math.abs(ax) - dz) / (1 - dz), 2.2 - sens * 1.3) * (1 + sens * 0.5));
@@ -1480,6 +1507,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     world?.reset();
     pauseMenu.hidden = true;
     portalAt = flashAt = NaN;
+    rating = null;
     world?.setHud({ visible: false, score: 0, best: 0, mult: 1, combo: 0, acc: 100 }, 0);
     actionSel = 0;
     selectTitle(0);
@@ -1752,12 +1780,41 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (Number.isNaN(portalAt) || prev === undefined) portalPrev = prev;
     portalAt = t;
     flashAt = NaN;
-    world.openPortal(t, song ? { title: song.title, artist: song.artist, art: song.art } : null, currentTheme());
+    rating = settings.rate && !watch && portalPrev?.id ? portalPrev : null;
+    world.openPortal(t, song ? { title: song.title, artist: song.artist, art: song.art } : null, currentTheme(), !!rating);
+    if (!rating) return;
+    // The end of the song is for the rating: no gems to chase, and the ship starts from the middle lane,
+    // so being in an outer lane at the portal is always a choice.
+    state.clearRoad(Math.max(state.now + 0.35, t - RATE_T), t);
+    state.center();
+    pad.letGo = true;
+  }
+
+  /** The song the player can rate at the portal ahead; null = nothing to rate. */
+  let rating: Song | null = null;
+
+  /** The ship is at the portal: the lane it is in is the rating. */
+  function giveRating() {
+    const s = rating;
+    rating = null;
+    const side = state.side();
+    if (!s?.id || !side || !world) return;
+    const like = side < 0;
+    world.onRate(side);
+    rumble('milestone');
+    const at = world.shipScreen();
+    popup(like ? 'Liked' : 'Disliked', at.x, at.y - at.ppl * 0.8, RATE_COLORS[like ? 0 : 1]);
+    rateVideo(s.id, like ? 'like' : 'dislike').then((r) => {
+      if (r === 'ok') toast(`${like ? 'Liked' : 'Disliked'}: ${s.title}`, 3000);
+      else if (r === 'signin') toast('Sign in to YouTube Music to rate songs', 4000);
+      else toast(`Couldn't save the ${like ? 'like' : 'dislike'} for ${s.title}`, 4000);
+    });
   }
 
   /** The ship flies through the portal: the old song's score is settled. A moment later the camera follows and the world changes. */
   function passPortal(now: number) {
     if (now >= portalAt) {
+      giveRating();
       flashAt = portalAt + CAM_BACK / state.cfg.speed + 0.08;
       portalAt = NaN;
       if (portalPrev !== undefined) {
@@ -1798,6 +1855,20 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     renderSong();
   }
 
+  /**
+   * Learns the video id of the current song. The name and the player don't switch at the same instant, so an
+   * id counts only after it has stood beside the same name for a while; it must never land on the wrong song.
+   */
+  let seenId = '';
+  let seenFor = 0;
+  function learnId(s: Song) {
+    if (s.id) return;
+    const id = currentVideoId();
+    seenFor = id && id === seenId ? seenFor + 1 : 0;
+    seenId = id;
+    if (seenFor >= 6) s.id = id;
+  }
+
   let tick = 0;
   setInterval(() => {
     const s = readSong();
@@ -1807,9 +1878,12 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         song.art = s.art;
         renderSong();
       }
+      if (song && isOpen) learnId(song);
     } else {
       const prev = song;
       song = s;
+      seenFor = 0;
+      seenId = '';
       switchSong(prev);
     }
     if (++tick % 4 === 0 && isOpen && state.running && engine.ctx?.state === 'running' && gate.hidden) {

@@ -185,6 +185,22 @@ export class GameState {
     this.targetX = clamp(Math.round(this.targetX) + dir, -1, 1);
   }
 
+  /** Takes the gems and barriers off a stretch of road, uncounted. */
+  clearRoad(from: number, to: number) {
+    for (const n of this.notes) if (n.state === 0 && n.t >= from && n.t < to) n.dead = true;
+  }
+
+  /** Back to the middle lane, whoever is steering. The mouse has to move on purpose to take over again. */
+  center() {
+    this.keyInput();
+    this.targetX = 0;
+  }
+
+  /** The outer lane the ship is in: -1 left, 1 right, 0 in the middle. */
+  side(): -1 | 0 | 1 {
+    return this.px < -0.5 ? -1 : this.px > 0.5 ? 1 : 0;
+  }
+
   /** Number keys, Guitar Hero style: straight to lane 0, 1 or 2. */
   lane(i: number) {
     this.keyInput();

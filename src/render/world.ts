@@ -9,7 +9,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { GameState, Note } from '../game/state';
-import { AIR_Y, CAM_BACK, ORB_Y, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
+import { AIR_Y, CAM_BACK, ORB_Y, RATE_COLORS, SHIP_Y, TAIL, clamp, damp, lerp } from '../game/config';
 import { setAir } from './air';
 import { makeEnvironment } from './assets';
 import { Ship } from './ships';
@@ -212,9 +212,20 @@ export class World {
     this.meterLit = meter;
   }
 
-  /** A portal on the road at heard time `t`, with the song that starts there and the world behind it. */
-  openPortal(t: number, song: SongSign | null, next: Theme) {
-    this.portal.open(t, song, next);
+  /** A portal on the road at heard time `t`, with the song that starts there and the world behind it. `rate`: its sides like and dislike the song that ends. */
+  openPortal(t: number, song: SongSign | null, next: Theme, rate = false) {
+    this.portal.open(t, song, next, rate);
+  }
+
+  /** The song was rated: a burst in the color of the lane. */
+  onRate(side: -1 | 1) {
+    const st = this.state;
+    const c = new THREE.Color(RATE_COLORS[side < 0 ? 0 : 1]);
+    const p = this.at(st.now, side, 0.5 + st.py * AIR_Y, this.v1);
+    this.fx.spark(p, c, 44, 6.5);
+    this.fx.shatter(p, c, 16, 1.4);
+    this.sp.orient(this.sp.atT(st.now, this.s1), this.local);
+    this.fx.ring(this.at(st.now, side, 0.08, this.v1), this.local, c, 2);
   }
 
   setQuality(q: 'high' | 'low') {

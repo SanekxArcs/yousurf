@@ -191,6 +191,22 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .lvl.down { transform: rotate(135deg); }
 @keyframes blink { from { opacity: .45; } to { opacity: 1; } }
 
+/* Rating the song that ends, just before the portal */
+.rate { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 12px 16px; border-radius: 14px; max-width: 80%;
+  background: var(--surface); border: 1px solid var(--line); text-align: center; text-shadow: none; animation: fade .25s ease-out; }
+.rate b { display: block; font: 700 15px/1.3 var(--display); letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rate div { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 10px; }
+.rate span { display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 104px; padding: 7px 12px; border-radius: 9px;
+  background: var(--raised); font-size: 14px; font-weight: 600; white-space: nowrap; transition: background .12s, color .12s; }
+.rate .thumb { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.rate .like { color: #35e07f; }
+.rate .dislike { color: #ff8390; }
+.rate .dislike .thumb { transform: rotate(180deg); }
+.rate .skip { color: var(--muted); }
+.rate .like.on { background: #35e07f; color: var(--ink); }
+.rate .dislike.on { background: #ff4659; color: #2a0308; }
+.rate .skip.on { background: rgba(255,255,255,.2); color: var(--text); }
+
 /* The moment the camera goes through a portal: the old world burns out into the new one. */
 .flash { position: absolute; inset: 0; z-index: 2; pointer-events: none; animation: burn .9s ease-out both; }
 @keyframes burn { from { opacity: .95; } to { opacity: 0; } }
