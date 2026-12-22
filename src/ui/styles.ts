@@ -114,10 +114,19 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .dot:hover { transform: scale(1.1); }
 .dot.on { outline: 2px solid var(--text); outline-offset: 3px; }
 .actions { gap: 4px; margin-top: 10px; padding-left: 4px; }
-.actions button { padding: 8px 10px; border-radius: 8px; color: var(--muted); font-weight: 600; font-size: 14px; }
-.actions button:hover, .actions button.sel { color: var(--text); background: rgba(255,255,255,.14); }
+.actions button, .actions a { padding: 8px 10px; border-radius: 8px; color: var(--muted); font-weight: 600; font-size: 14px; }
+.actions button:hover, .actions .sel, .actions a:hover { color: var(--text); background: rgba(255,255,255,.14); }
 .opt.actions.sel { background: none; }
 .hint { color: var(--text); font-size: 14.5px; min-height: 21px; margin-top: -8px; }
+
+/* The tip link: the heart is the only thing that stands out. */
+.tip { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration: none; white-space: nowrap; }
+.tip svg { flex: none; width: 1.15em; height: 1.15em; fill: var(--l0); }
+.tip.pill { padding: 8px 14px 8px 11px; border-radius: 17px; background: rgba(255,255,255,.12); font-weight: 600; }
+.tip.pill:hover, .panel.nav .tip.sel { background: rgba(255,255,255,.22); }
+.panel.nav .tip.sel { outline: 2px solid var(--hot); outline-offset: 2px; }
+.actions .tip { color: var(--text); }
+.rowbtn.tip svg { width: 20px; height: 20px; }
 
 /* Pause menu: previous song, restart, next song */
 .transport { display: flex; gap: 6px; padding: 4px 0 6px 14px; }
@@ -246,6 +255,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
 .row.stack { flex-direction: column; align-items: stretch; gap: 8px; }
 .row:last-child { border-bottom: 0; }
+/* Under every tab */
+.ptip { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--muted); line-height: 1.35; }
 .pfoot { padding: 10px 20px 14px; border-top: 1px solid var(--line); }
 .pfoot .legend { gap: 6px 14px; font-size: 12px; }
 /* Driven by a gamepad or the arrow keys: the chosen row is marked. */

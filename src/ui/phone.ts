@@ -22,6 +22,7 @@ export interface PhoneParts {
   hulls: HTMLButtonElement[];
   paints: HTMLButtonElement[];
   glows: HTMLButtonElement[];
+  tip: HTMLElement;
   start(): void;
   watch(): void;
   close(): void;
@@ -107,7 +108,7 @@ export function phoneTitle(p: PhoneParts) {
   const root = el(
     'div',
     { class: 'phome', hidden: '', 'data-deck': 'home' },
-    el('div', { class: 'ptop' }, p.mark(), round('history', 'History', p.history), round('settings', 'Settings', p.settings), round('close', 'Back to YouTube Music', p.close)),
+    el('div', { class: 'ptop' }, p.mark(), p.tip, round('history', 'History', p.history), round('settings', 'Settings', p.settings), round('close', 'Back to YouTube Music', p.close)),
     stage,
     el('div', { class: 'deck' }, home, world, ship)
   );
@@ -190,6 +191,10 @@ export const PHONE_CSS = `
 .round { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border-radius: 50%; color: var(--text); }
 .round:active { background: rgba(255,255,255,.2); }
 .round svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+.ptop .tip { margin-right: 6px; background: rgba(10,16,36,.5); }
+.phone .tip.pill { min-height: 44px; padding: 0 16px 0 13px; border-radius: 22px; font-size: 14.5px; }
+.phone .ptip { padding: 10px var(--pad) max(12px, env(safe-area-inset-bottom)); font-size: 14px; }
 
 /* On YouTube Music's page: with a song on, it says what it does. */
 .phone .launch { left: 50%; right: auto; bottom: 88px; height: 52px; padding: 0 22px 0 18px; border-radius: 26px; transform: translateX(-50%); font-size: 16px; letter-spacing: -.02em; white-space: nowrap; }
@@ -346,6 +351,6 @@ export const PHONE_CSS = `
   /* The thumbs are at the sides here, and the middle is where the road is. */
   .marks:not(.drag) span { left: -50%; }
   .cell.up:nth-child(2):not(.on) i { opacity: .16; }
-  .phone .panel > header, .phone .tabs, .phone .pbody { padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+  .phone .panel > header, .phone .tabs, .phone .pbody, .phone .ptip { padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
 }
 `;

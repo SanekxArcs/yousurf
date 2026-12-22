@@ -85,6 +85,7 @@ const ICONS = {
   check: 'M5 12.5l4.5 4.5L19 7.5',
   history: 'M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 8v4.5l3 2',
   restart: 'M4 5v5h5M4.6 10A8 8 0 1 1 4 13',
+  heart: 'M12 20l-7.6-7.6a4.7 4.7 0 0 1 6.6-6.6l1 1l1-1a4.7 4.7 0 0 1 6.6 6.6z',
 };
 
 function icon(d: string) {
@@ -96,6 +97,15 @@ function icon(d: string) {
   svg.append(path);
   return svg;
 }
+
+/** The author's tip page. It opens in a new tab, or in the browser from the apps. */
+const TIP_URL = 'https://pay.o-d.dev/?project=yousurf';
+const tipLink = (cls: string, ...kids: Node[]) => {
+  const a = el('a', { class: `tip ${cls}`, href: TIP_URL, target: '_blank', rel: 'noopener noreferrer' }, icon(ICONS.heart), ...(kids.length ? kids : ['Leave a tip']));
+  // After a click with the mouse, Enter belongs to the menu again.
+  a.addEventListener('click', (e) => e.detail && a.blur());
+  return a;
+};
 
 /** The three-lane mark. */
 const mark = () => el('span', { class: 'mark', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'));
@@ -142,7 +152,6 @@ const ABOUT: { title: string; text: string; links: [string, string][] }[] = [
     text: 'Made by Oleksandr Dzisiak (SanekxArcs), a front-end developer from Ukraine who builds small tools for the browser.',
     links: [
       ['More projects on GitHub', 'https://github.com/SanekxArcs'],
-      ['Support the author', 'https://tunerfest.app/support'],
     ],
   },
   {
@@ -310,6 +319,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   const panelBody = el('div', { class: 'pbody' });
   const panelTitle = el('h2', { text: 'Settings' });
   const panelFoot = el('div', { class: 'pfoot' });
+  const panelTip = tipLink('pill');
   const panel = el(
     'div',
     { class: 'panel', hidden: '' },
@@ -332,6 +342,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     ),
     tabsEl,
     panelBody,
+    el('div', { class: 'ptip' }, el('span', { text: 'YouSurf is free. If you like it, you can leave a tip.' }), panelTip),
     panelFoot
   );
 
@@ -457,6 +468,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       },
     }),
     ...(document.fullscreenEnabled ? [el('button', { text: 'Full screen', onclick: () => toggleFull() })] : []),
+    tipLink(''),
     el('button', { text: 'Close', onclick: () => closeGame() }),
   ];
   let actionSel = 0;
@@ -560,6 +572,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         glows: glowBtns,
         start: () => startRun(false),
         watch: () => startRun(true),
+        tip: tipLink('pill'),
         close: () => closeGame(),
         settings: () => openSettings(),
         history: () => openHistory(),
@@ -608,6 +621,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     return b;
   });
   const pauseRows: HTMLElement[] = [...pauseBtns];
+  // Above the two ways out.
+  pauseRows.splice(-2, 0, tipLink('rowbtn', el('b', { text: 'Leave a tip' })));
   pauseRows.splice(SONG_ROW, 0, el('div', { class: 'transport' }, ...songBtns));
   pauseRows.forEach((r, i) => i !== SONG_ROW && r.addEventListener('pointerenter', () => selectPause(i)));
   const pauseEnter = () => (pauseSel === SONG_ROW ? songBtns[songSel] : pauseRows[pauseSel]).click();
@@ -1186,6 +1201,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         );
       }
     }
+    navItems.push({ el: panelTip, press: () => panelTip.click() });
     panelBody.replaceChildren(...rows);
     panelBody.scrollTop = scrollTop;
     navSel = Math.max(0, Math.min(navItems.length - 1, navSel));
@@ -2452,10 +2468,10 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       }
     });
 
-  /** A button of ours has keyboard focus: Enter and Space belong to it, not to the game. */
+  /** A button or a link of ours has keyboard focus: Enter and Space belong to it, not to the game. */
   function onOwnButton(e: KeyboardEvent) {
     const target = e.composedPath()[0] as HTMLElement | undefined;
-    return !!target && target.tagName === 'BUTTON' && root.contains(target) && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space');
+    return !!target && (target.tagName === 'BUTTON' || target.tagName === 'A') && root.contains(target) && (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space');
   }
 
   window.addEventListener(

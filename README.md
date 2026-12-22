@@ -178,7 +178,7 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 
 ## About the author
 
-Made by Oleksandr Dzisiak ([SanekxArcs](https://github.com/SanekxArcs)), a front-end developer from Ukraine who builds small tools for the browser. If you like the game, you can [support the author](https://tunerfest.app/support).
+Made by Oleksandr Dzisiak ([SanekxArcs](https://github.com/SanekxArcs)), a front-end developer from Ukraine who builds small tools for the browser. If you like the game, you can [leave a tip](https://pay.o-d.dev/?project=yousurf).
 
 More extensions: [Fix Errors AI](https://chromewebstore.google.com/detail/fix-errors-ai/ajciieiekaghgpjemofeemhfmiihgbao), [Gemini Bookmark Manager](https://chromewebstore.google.com/detail/gemini-bookmark-manager/bncacagpbpilhncmlmlfihkpkcnpilff).
 
