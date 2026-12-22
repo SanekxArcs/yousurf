@@ -116,12 +116,13 @@ Any controller with the standard mapping works (Xbox, DualShock/DualSense, Switc
 
 ## Settings (`O`)
 
-Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Four tabs:
+Everything applies instantly and is saved. The sheet works from a gamepad too: LB / RB switch tabs, the D-pad or stick chooses a row and changes it (hold to keep going), A toggles, B closes. On the keyboard: arrows, `Enter` and `Esc`. Five tabs:
 
 - **Game**: difficulty, upper level, barriers, note density, speed, lane shuffling
 - **World**: world, hills, bends, road events, gates over the road, light show (off / calm / full), equalizer along the road
 - **Visuals**: gem colors (by lane / by sound), dive effects, screen shake, hints, graphics quality (low turns off the glow pass)
 - **Controls**: mouse control, jump (Hold / Toggle), stick (Hold for lanes / Analog) and its sensitivity, gamepad rumble, audio sync, changeable keys, and the list of gamepad buttons
+- **About**: version, author, links
 
 ## How it works
 
@@ -148,3 +149,14 @@ Everything applies instantly and is saved. The sheet works from a gamepad too: L
 - Only one Web Audio graph can own the player: equalizer or volume booster extensions on the same tab will conflict.
 - Very large windows are rendered a little below native resolution to keep the frame rate up.
 - Works on music.youtube.com only.
+- During ads (without Premium) the road goes on without gems. The portal to the next song opens when the ad ends.
+
+## About the author
+
+Made by Oleksandr Dzisiak ([SanekxArcs](https://github.com/SanekxArcs)), a front-end developer from Ukraine who builds small tools for the browser. If you like the game, you can [support the author](https://tunerfest.app/support).
+
+More extensions: [Fix Errors AI](https://chromewebstore.google.com/detail/fix-errors-ai/ajciieiekaghgpjemofeemhfmiihgbao), [Gemini Bookmark Manager](https://chromewebstore.google.com/detail/gemini-bookmark-manager/bncacagpbpilhncmlmlfihkpkcnpilff).
+
+## License
+
+[MIT](LICENSE). Third-party licenses are in [public/licenses.txt](public/licenses.txt). See also the [privacy policy](docs/privacy-policy.md).

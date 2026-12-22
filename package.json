@@ -1,7 +1,8 @@
 {
   "name": "yousurf",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Chill rhythm runner that builds its road from the song you play on YouTube Music",
   "scripts": {

@@ -11,7 +11,7 @@ export const CSS = `
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
 .root {
   --ink: #0b1226;
@@ -279,6 +279,12 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 @keyframes keywait { 50% { opacity: .55; } }
 .reset-keys { align-self: flex-start; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
 .reset-keys:hover { color: var(--text); }
+.about { display: flex; align-items: center; gap: 9px; font: 800 18px/1 var(--display); letter-spacing: -.03em; }
+.about + small { color: var(--muted); font-size: 12.5px; }
+.links { display: flex; flex-direction: column; gap: 4px; }
+.links a { padding: 9px 12px; border-radius: 7px; background: rgba(255,255,255,.07); color: var(--text); font-weight: 600; text-decoration: none; }
+.links a::after { content: '↗'; color: var(--muted); }
+.links a:hover, .panel.nav .links a.sel { background: rgba(255,255,255,.13); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

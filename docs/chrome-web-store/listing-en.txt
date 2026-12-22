@@ -20,12 +20,16 @@ HOW TO PLAY
 GOOD TO KNOW
 • While the game is open the music is heard about 3 seconds later, so the road can be ready in time. Closing the game puts it back
 • Equalizer and volume booster extensions on the same tab can get in the way
+• During ads the road goes on without gems, and the next song starts when the ad ends
 • The game has flashing lights. Settings, World, Light show turns them down or off
 • Rating songs needs you to be signed in to YouTube Music, and can be turned off in the settings
 
 PRIVACY
 No accounts, no ads, no tracking. The sound is analysed on your device and never saved. Settings and best scores stay in your browser. The only thing sent is a like or a dislike, to YouTube, when you give one.
 Privacy policy: https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-policy.md
+
+ABOUT
+Made by Oleksandr Dzisiak (SanekxArcs), a front-end developer from Ukraine. Free and open source under the MIT license: https://github.com/SanekxArcs/yousurf
 
 SUPPORT
 Questions and bugs: https://github.com/SanekxArcs/yousurf/issues

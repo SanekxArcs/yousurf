@@ -122,6 +122,35 @@ function keyName(code: string): string {
   return code;
 }
 
+/** Links in Settings → About. */
+const ABOUT: { title: string; text: string; links: [string, string][] }[] = [
+  {
+    title: 'About the author',
+    text: 'Made by Oleksandr Dzisiak (SanekxArcs), a front-end developer from Ukraine who builds small tools for the browser.',
+    links: [
+      ['More projects on GitHub', 'https://github.com/SanekxArcs'],
+      ['Support the author', 'https://tunerfest.app/support'],
+    ],
+  },
+  {
+    title: 'More extensions by the author',
+    text: 'Free, in the Chrome Web Store.',
+    links: [
+      ['Fix Errors AI', 'https://chromewebstore.google.com/detail/fix-errors-ai/ajciieiekaghgpjemofeemhfmiihgbao'],
+      ['Gemini Bookmark Manager', 'https://chromewebstore.google.com/detail/gemini-bookmark-manager/bncacagpbpilhncmlmlfihkpkcnpilff'],
+    ],
+  },
+  {
+    title: 'The project',
+    text: 'Free and open source under the MIT license. No account, no ads, no tracking.',
+    links: [
+      ['Source code', 'https://github.com/SanekxArcs/yousurf'],
+      ['Report a bug or suggest an idea', 'https://github.com/SanekxArcs/yousurf/issues'],
+      ['Privacy policy', 'https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-policy.md'],
+    ],
+  },
+];
+
 export function mountYouSurf(opts: { rootId?: string } = {}) {
   if (window.__yousurf) return;
   window.__yousurf = true;
@@ -236,6 +265,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         },
       ],
     },
+    { id: 'about', label: 'About', rows: [] },
   ];
   let tab = 'game';
 
@@ -928,6 +958,28 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       );
       navItems.push({ el: resetKeys, press: () => resetKeys.click() });
     }
+    if (tab === 'about') {
+      const version = ext?.runtime?.getManifest?.().version;
+      rows.push(el('div', { class: 'row' }, el('div', { class: 'about' }, mark(), 'YouSurf'), el('small', { text: version ? `Version ${version}` : 'Development build' })));
+      for (const { title: head, text, links } of ABOUT) {
+        rows.push(
+          el(
+            'div',
+            { class: 'row stack' },
+            el('div', { class: 'lbl' }, head, el('small', { text })),
+            el(
+              'div',
+              { class: 'links' },
+              ...links.map(([label, href]) => {
+                const a = el('a', { class: 'bind', href, target: '_blank', rel: 'noopener noreferrer' }, label);
+                navItems.push({ el: a, press: () => a.click() });
+                return a;
+              })
+            )
+          )
+        );
+      }
+    }
     panelBody.replaceChildren(...rows);
     panelBody.scrollTop = scrollTop;
     navSel = Math.max(0, Math.min(navItems.length - 1, navSel));
@@ -1549,7 +1601,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     heard = song;
     openPortal(ctx.currentTime, undefined);
     engine.startAnalysis(
-      (n) => state.addNote(n),
+      // An ad has no gems: its sound says nothing about the song it interrupts.
+      (n) => adPlaying() || state.addNote(n),
       (f) => state.addFrame(f)
     );
   }
@@ -1752,6 +1805,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     return name ? { key: `${name}|${artist}`, title: name, artist, art: artUrl } : null;
   }
 
+  /** YouTube Music shows an ad as if it were a song, with its own name and cover; only the player says it is one. */
+  const adPlaying = () => !!document.querySelector('#movie_player.ad-showing');
+
   /** Saves the score if it beats the best for this song. Returns true when it did. */
   function recordBest(s: Song | null) {
     // A score the game made by itself is nobody's best.
@@ -1840,11 +1896,10 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
   let flashTimer = 0;
 
-  function switchSong(prev: Song | null) {
+  function switchSong(prev: Song | null, ago: number) {
     const ctx = engine.ctx;
     if (isOpen && state.running && ctx && !paused) {
-      // The change was noticed a little after it happened (the check runs four times a second).
-      openPortal(ctx.currentTime - 0.12, prev);
+      openPortal(ctx.currentTime - ago, prev);
       renderSong();
       return;
     }
@@ -1872,21 +1927,40 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
 
   let tick = 0;
+  let inAd = false;
+  /** A new name counts when it is seen twice in a row, so that the moment an ad begins or ends can't slip through. */
+  let newKey: string | null = null;
+  /** The ad's name stays for a moment after an ad that was skipped with Next: it is not a song then either. */
+  let adKey = '';
+  let adUntil = 0;
   setInterval(() => {
-    const s = readSong();
+    const ad = adPlaying();
+    if (ad && !inAd && isOpen && state.running) toast('Ad break: the gems come back with the music', 4000);
+    inAd = ad;
+    const shown = readSong();
+    if (ad) {
+      adKey = shown?.key || '';
+      adUntil = performance.now() + 5000;
+    }
+    const s = ad || (shown?.key === adKey && performance.now() < adUntil) ? song : shown;
     const key = s ? s.key : '';
     if (key === (song ? song.key : '')) {
+      newKey = null;
       if (s && song && s.art !== song.art) {
         song.art = s.art;
         renderSong();
       }
       if (song && isOpen) learnId(song);
+    } else if (key !== newKey) {
+      newKey = key;
     } else {
       const prev = song;
       song = s;
+      newKey = null;
       seenFor = 0;
       seenId = '';
-      switchSong(prev);
+      // Seen one check ago (they run four times a second), and it happened a little before that.
+      switchSong(prev, 0.37);
     }
     if (++tick % 4 === 0 && isOpen && state.running && engine.ctx?.state === 'running' && gate.hidden) {
       try {

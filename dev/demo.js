@@ -72,6 +72,8 @@ window.ratings=[];
 document.getElementById('movie_player').getVideoData=()=>({video_id:'demo-'+i});
 document.querySelector('ytmusic-app').networkManager={fetch:async(path,body)=>{ratings.push([path,body.target.videoId]);console.log('rated',path,body.target.videoId)}};
 const go=d=>{i=(i+d+names.length)%names.length;document.querySelector('.title').textContent=names[i];v.currentTime=0;v.play()};
+// What YouTube Music does without Premium: the ad comes between two songs, under its own name.
+window.playAd=(ms,linger=0)=>{const p=document.getElementById('movie_player');p.classList.add('ad-showing');go(1);document.querySelector('.title').textContent='Buy This Thing';setTimeout(()=>{p.classList.remove('ad-showing');setTimeout(()=>go(0),linger)},ms)};
 document.getElementById('play').onclick=()=>v.paused?v.play():v.pause();
 document.querySelector('.previous-button').onclick=()=>go(-1);document.querySelector('.next-button').onclick=()=>go(1);
 </script><script src="/bundle.js"></script>`;
