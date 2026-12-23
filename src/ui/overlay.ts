@@ -2577,6 +2577,11 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     true
   );
 
+  // A key held while the window loses focus never gets its keyup: let go of the jump so the ship doesn't stay up.
+  window.addEventListener('blur', () => {
+    if (isOpen && state.running) state.up(false);
+  });
+
   window.addEventListener('resize', () => isOpen && fitToPlayerBar());
 
   try {
