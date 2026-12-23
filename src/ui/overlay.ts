@@ -983,6 +983,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
           text: t.label,
           onclick: () => {
             tab = t.id;
+            capture = null; // a key slot waiting on another tab would eat the next key press
             navSel = 0;
             panelBody.scrollTop = 0;
             renderPanel();
@@ -1243,6 +1244,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   function switchTab(d: number) {
     const i = TABS.findIndex((t) => t.id === tab);
     tab = TABS[(i + d + TABS.length) % TABS.length].id;
+    capture = null;
     navSel = 0;
     navOn = true;
     panelBody.scrollTop = 0;
