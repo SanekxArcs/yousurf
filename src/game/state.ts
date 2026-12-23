@@ -326,8 +326,8 @@ export class GameState {
     // keep a few notes in a row and never change the lane and the level at once.
     let lane = LAYOUTS[this.layout][n.band];
     if (p && lane !== p.lane) {
-      const calm = gap >= cfg.holdBreak;
-      if (gap < cfg.stepGap || (!calm && (this.streak < cfg.hold || (cfg.hold > 1 && air !== p.air)))) lane = p.lane;
+      const rested = gap >= cfg.holdBreak;
+      if (gap < cfg.stepGap || (!rested && (this.streak < cfg.hold || (cfg.hold > 1 && air !== p.air)))) lane = p.lane;
       else if (Math.abs(lane - p.lane) > 1 && gap < cfg.farGap) lane = 1;
       if (calm && lane !== p.lane) {
         if (gap < cfg.calmGap) lane = p.lane;
