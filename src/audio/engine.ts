@@ -67,6 +67,7 @@ export class AudioEngine {
   private silentTicks = 0;
   private lastNote = -1;
   private lastSig = NaN;
+  private lastFrameT = -1;
   private onNote: ((n: Onset) => void) | null = null;
   private onFrame: ((f: Frame) => void) | null = null;
 
@@ -227,12 +228,20 @@ export class AudioEngine {
     const rms = Math.sqrt(sum / w.length);
     this.checkBlocked(rms);
 
-    // Skip ticks where the analyser hasn't advanced (or the input is silent).
-    const sig = sum + w[7] + w[w.length - 3];
-    if (sig === this.lastSig) return;
-    this.lastSig = sig;
-
+    // Skip ticks where the analyser hasn't advanced.
     const t = this.ctx!.currentTime;
+    const sig = sum + w[7] + w[w.length - 3];
+    if (sig === this.lastSig) {
+      // Silence repeats the same signature. Onsets have nothing to find in it, but the track still needs
+      // frames, or a gap gets squeezed into one step of road and the ship stalls when it gets there.
+      if (rms === 0 && t > this.lastFrameT) {
+        this.lastFrameT = t;
+        this.onFrame?.({ t, rms: 0, low: 0, mid: 0, high: 0, bars: new Float32Array(BAR_COUNT) });
+      }
+      return;
+    }
+    this.lastSig = sig;
+    this.lastFrameT = t;
     const { freq, mag, prev, config: cfg } = this;
     a.getFloatFrequencyData(freq);
     for (let i = 0; i < freq.length; i++) {
