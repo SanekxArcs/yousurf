@@ -3,3 +3,4 @@
 3. Arrow keys steer, Space jumps, Esc closes.
 4. Rating: press Next in the player. A portal appears; steer left for like or right for dislike. This step needs a signed-in account; without one the game shows "Sign in to YouTube Music to rate songs".
 5. If an ad plays (accounts without Premium), the road goes on without gems until it ends. The portal to the next song opens after the ad.
+6. The tip link in the menu is optional: it opens a separate page in a new tab and unlocks nothing.

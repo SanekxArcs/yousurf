@@ -1,6 +1,6 @@
 # YouSurf privacy policy
 
-Last updated: 22 December 2026
+Last updated: 23 December 2026
 
 YouSurf is a browser game that plays on top of music.youtube.com. It has no servers, no accounts, no analytics and no ads. Nothing it reads or saves is sent to the developer.
 
@@ -26,6 +26,10 @@ This is not synced or uploaded. Removing the extension deletes it.
 One thing, and only when you choose it: if you fly through the like or dislike side of a portal, YouSurf asks YouTube Music to like or dislike that song, the same as pressing the button in the player. The request goes from your browser to YouTube with the song's video id and uses the account you are signed in to there. YouTube handles it under the [Google Privacy Policy](https://policies.google.com/privacy). You can turn this off: Settings → Game → Rate songs at portals.
 
 YouSurf does not read your password, cookies or sign-in details.
+
+## Links
+
+The links in the game (tip, source code, other projects) open in a new tab, and only when you click them. YouSurf adds nothing about you to them: the tip link only names the project. The pages they open have their own privacy policies.
 
 ## Sharing
 

@@ -6,7 +6,7 @@ FEATURES
 • The road is built live from the music: works with any song that plays on YouTube Music
 • Four difficulty levels, from calm Easy to Insane, where every sound is a gem
 • Five worlds: mesas at sunset, above the clouds, cosmos, night city and aurora
-• Eight ships with parts that move with the music, and your choice of paint and lights
+• Eight ships and four cars with parts that move with the music, and your choice of paint and lights
 • Glides over quiet parts, speed rushes on drops, tunnels and rare corkscrews
 • Rate songs without leaving the game: at the end of a song fly left to like it, right to dislike it, or straight on to do nothing
 • Play with the keyboard, the mouse or a gamepad, and change the keys
@@ -30,6 +30,7 @@ Privacy policy: https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy-pol
 
 ABOUT
 Made by Oleksandr Dzisiak (SanekxArcs), a front-end developer from Ukraine. Free and open source under the MIT license: https://github.com/SanekxArcs/yousurf
+There is an optional tip link in the menu. It opens a separate page and unlocks nothing: the whole game is free.
 
 SUPPORT
 Questions and bugs: https://github.com/SanekxArcs/yousurf/issues

@@ -16,4 +16,5 @@ Privacy policy URL: https://github.com/SanekxArcs/yousurf/blob/main/docs/privacy
 ## Things a reviewer may ask about
 
 - Ratings go through YouTube Music's own page code, which is not a public API. If it changes, ratings stop working and the rest of the game keeps running.
+- The "Leave a tip" link opens https://pay.o-d.dev in a new tab when the player clicks it. The address only names the project (`?project=yousurf`). There are no payment forms in the extension and a tip unlocks nothing, so "Financial and payment information" stays off.
 - YouSurf is not affiliated with YouTube or Google. The site's name is used only to say where the game works.

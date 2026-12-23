@@ -134,7 +134,7 @@ const pictures = () => ({
     `<img class="bg" src="${img('menu')}" style="filter:blur(40px) brightness(.35);transform:scale(1.2)">
     <img class="win" src="${img('insane')}" style="width:760px;left:610px;top:36px;transform:rotate(4deg);filter:brightness(.8)">
     <img class="win" src="${img('menu')}" style="width:720px;left:520px;top:290px">
-    ${copy({ eyebrow: 'Worlds and ships', h1: 'Make it<br><em>yours.</em>', lead: 'Pick a world, a ship, its paint and its lights.', items: ['5 worlds', '8 ships that move<br>with the music', 'Or press Watch<br>and just enjoy it'] })}`, '#1c1018', '#ffc46b')],
+    ${copy({ eyebrow: 'Worlds and ships', h1: 'Make it<br><em>yours.</em>', lead: 'Pick a world, a ship, its paint and its lights.', items: ['5 worlds', '8 ships and 4 cars that<br>move with the music', 'Or press Watch<br>and just enjoy it'] })}`, '#1c1018', '#ffc46b')],
   'en/screenshot-05-your-controls': [1280, 800, full('clouds', '#0d2347', '#ffd166', {
     eyebrow: 'Your controls, your data',
     h1: 'Keys, mouse<br>or <em>gamepad.</em>',
