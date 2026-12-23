@@ -1940,7 +1940,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       engine.ctx?.resume().catch(() => {});
     }
     if (state.running) {
-      recordBest(song);
+      // Before the ship reaches a portal the score still belongs to the song that ends there.
+      recordBest(heard);
       state.stop();
     }
     engine.stopAnalysis();
@@ -2249,7 +2250,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       return;
     }
     if (state.running) {
-      recordBest(prev);
+      // Not `prev`: with a portal still ahead, the player is already a song further than the score.
+      recordBest(heard);
       state.resetScore();
     }
     heard = song;
