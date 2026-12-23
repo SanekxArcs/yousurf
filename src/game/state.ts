@@ -375,6 +375,8 @@ export class GameState {
     this.frames.push(f);
     if (this.frames.length > 600) this.frames.splice(0, this.frames.length - 600);
     this.track.push(f, this.cfg);
+    // update() trims the road too, but it runs on rAF, which stops in a hidden tab while frames keep coming.
+    this.track.trim(f.t - 15);
     const s = this.track.samples;
     if (s[s.length - 1].gp > 0.5) this.glideGem(f.t);
     else this.glideCount = 0;
