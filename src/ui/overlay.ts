@@ -347,7 +347,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   );
 
   const gateMsg = el('p');
-  const gateBtn = el('button', { class: 'go', text: 'Start', onclick: () => begin() });
+  // Without a world the only gate is "no WebGL", and its button closes the game.
+  const gateBtn = el('button', { class: 'go', text: 'Start', onclick: () => (world ? begin() : closeGame()) });
   const gate = el('div', { class: 'gate', hidden: '' }, gateMsg, gateBtn);
   const toastEl = el('div', { class: 'toast', hidden: '', role: 'status' });
 
@@ -1835,7 +1836,6 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       } catch (e) {
         console.error('[YouSurf] WebGL failed', e);
         showGate('3D graphics are not available in this browser (WebGL is off).', 'Close');
-        gateBtn.onclick = () => closeGame();
         return;
       }
     }
