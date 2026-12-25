@@ -1649,6 +1649,67 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (!panel.hidden) renderPanel();
   }
 
+  /** True only on the frame the input goes down. */
+  function padDown(name: string, isDown: boolean) {
+    const was = pad.prev[name];
+    pad.prev[name] = isDown;
+    return isDown && !was;
+  }
+
+  /** Held: fires once, then repeats after a short wait (for long lists and sliders). */
+  function padRepeat(name: string, isDown: boolean) {
+    const now = performance.now();
+    if (!isDown) {
+      delete pad.held[name];
+      return false;
+    }
+    const t = pad.held[name];
+    if (t === undefined || now >= t) {
+      pad.held[name] = now + (t === undefined ? 380 : 70);
+      return true;
+    }
+    return false;
+  }
+
+  /** The same press must not also jump. */
+  function noJump() {
+    pad.prev.up = true;
+  }
+
+  type PadInput = ReturnType<typeof readInput>;
+  /**
+   * This frame's sticks, held directions and new presses. Reading the presses uses them up, so call it once per frame.
+   * Left, right, X, Y, LB and RB are not used up here: a screen does that itself, only on the frames it is showing.
+   */
+  function readInput(gp: PadData) {
+    const on = (i: number) => !!gp.pressed[i] || gp.buttons[i] > 0.5;
+    const ax = gp.axes[0] || 0;
+    const ay = gp.axes[1] || 0;
+    const up = on(12) || ay < -0.6;
+    const down = on(13) || ay > 0.6;
+    return {
+      on,
+      ax,
+      ay,
+      lx: gp.axes[2] || 0,
+      ly: gp.axes[3] || 0,
+      // Held: the D-pad or the stick.
+      up,
+      down,
+      left: on(14) || ax < -0.6,
+      right: on(15) || ax > 0.6,
+      // Pressed on this frame.
+      navUp: padDown('navUp', up),
+      navDown: padDown('navDown', down),
+      a: padDown('a', on(0)),
+      b: padDown('b', on(1)),
+      start: padDown('start', on(9)),
+      view: padDown('view', on(8)),
+      prevSong: padDown('lt', on(6)),
+      nextSong: padDown('rt', on(7)),
+    };
+  }
+
   /** Polls the gamepad every frame while the game is open. Standard mapping. */
   function pollPad() {
     if (!isOpen) return;
@@ -1656,125 +1717,111 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     const gp = curPad;
     if (world) world.look.x = world.look.y = 0;
     if (!gp) return;
-    const pressed = (i: number) => !!gp.pressed[i] || gp.buttons[i] > 0.5;
-    // True only on the frame the input goes down.
-    const down = (name: string, isDown: boolean) => {
-      const was = pad.prev[name];
-      pad.prev[name] = isDown;
-      return isDown && !was;
-    };
-    const ax = gp.axes[0] || 0;
-    const ay = gp.axes[1] || 0;
+    const p = readInput(gp);
+    if (Math.max(Math.abs(p.ax), Math.abs(p.ay), Math.abs(p.lx), Math.abs(p.ly)) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
+    if (!panel.hidden) return padPanel(p);
+    if (!title.hidden) return padTitle(p);
+    if (!state.running) {
+      if (p.a && !gate.hidden) gateBtn.click();
+      if (p.b) closeGame();
+      return;
+    }
+    if (p.prevSong || p.nextSong) {
+      skipSong(p.nextSong ? 1 : -1);
+      return;
+    }
+    if (paused) return padPause(p);
+    padFly(p);
+  }
+
+  function padPanel(p: PadInput) {
+    // Waiting for a key to bind: that needs the keyboard, B cancels.
+    if (capture) {
+      if (p.b || p.view) {
+        capture = null;
+        renderPanel();
+      }
+      return;
+    }
+    if (padRepeat('pUp', p.up)) panelNav(-1);
+    if (padRepeat('pDown', p.down)) panelNav(1);
+    if (padRepeat('pLeft', p.left)) panelMove(-1);
+    if (padRepeat('pRight', p.right)) panelMove(1);
+    if (p.a) {
+      noJump();
+      panelPress();
+    }
+    if (padDown('lb', p.on(4))) switchTab(-1);
+    if (padDown('rb', p.on(5))) switchTab(1);
+    if (p.start || p.b) togglePanel(false);
+    // The same button that paused the game for the settings leads all the way back.
+    if (p.view) {
+      togglePanel(false);
+      setPaused(false);
+    }
+  }
+
+  function padTitle(p: PadInput) {
+    if (p.navUp) selectTitle(titleSel - 1);
+    if (p.navDown) selectTitle(titleSel + 1);
+    if (padDown('left', p.left)) TITLE_ROWS[titleSel].move?.(-1);
+    if (padDown('right', p.right)) TITLE_ROWS[titleSel].move?.(1);
+    if (p.a) {
+      noJump();
+      titleEnter();
+    }
+    if (padDown('x', p.on(2))) startRun(true);
+    if (p.start || p.view) openSettings();
+    if (p.b) closeGame();
+  }
+
+  function padPause(p: PadInput) {
+    if (p.navUp) selectPause(pauseSel - 1);
+    if (p.navDown) selectPause(pauseSel + 1);
+    if (padDown('left', p.left)) pauseMove(-1);
+    if (padDown('right', p.right)) pauseMove(1);
+    if (p.a) {
+      noJump();
+      pauseEnter();
+    }
+    if (padDown('y', p.on(3)) || p.b) setPaused(false);
+    if (p.start) setPaused(false);
+    if (p.view) openSettings();
+  }
+
+  function padFly(p: PadInput) {
     // Stick sensitivity 0..1: low means a big dead zone, a soft curve and the ship snapping to lanes.
     const sens = (Math.max(1, Math.min(10, settings.stick)) - 1) / 9;
-    const lx = gp.axes[2] || 0;
-    const ly = gp.axes[3] || 0;
-    if (Math.max(Math.abs(ax), Math.abs(ay), Math.abs(lx), Math.abs(ly)) > 0.5 || gp.pressed.some(Boolean)) lastDevice = 'pad';
-    const navUp = down('navUp', pressed(12) || ay < -0.6);
-    const navDown = down('navDown', pressed(13) || ay > 0.6);
-    const a = down('a', pressed(0));
-    const b = down('b', pressed(1));
-    const start = down('start', pressed(9));
-    const view = down('view', pressed(8));
-    const prevSong = down('lt', pressed(6));
-    const nextSong = down('rt', pressed(7));
-
-    // Held: fires once, then repeats after a short wait (for long lists and sliders).
-    const repeat = (name: string, isDown: boolean) => {
-      const now = performance.now();
-      if (!isDown) {
-        delete pad.held[name];
-        return false;
-      }
-      const t = pad.held[name];
-      if (t === undefined || now >= t) {
-        pad.held[name] = now + (t === undefined ? 380 : 70);
-        return true;
-      }
-      return false;
-    };
-
-    if (!panel.hidden) {
-      // Waiting for a key to bind: that needs the keyboard, B cancels.
-      if (capture) {
-        if (b || view) {
-          capture = null;
-          renderPanel();
-        }
-        return;
-      }
-      if (repeat('pUp', pressed(12) || ay < -0.6)) panelNav(-1);
-      if (repeat('pDown', pressed(13) || ay > 0.6)) panelNav(1);
-      if (repeat('pLeft', pressed(14) || ax < -0.6)) panelMove(-1);
-      if (repeat('pRight', pressed(15) || ax > 0.6)) panelMove(1);
-      if (a) {
-        pad.prev.up = true; // the same press must not also jump
-        panelPress();
-      }
-      if (down('lb', pressed(4))) switchTab(-1);
-      if (down('rb', pressed(5))) switchTab(1);
-      if (start || b) togglePanel(false);
-      // The same button that paused the game for the settings leads all the way back.
-      if (view) {
-        togglePanel(false);
-        setPaused(false);
-      }
-      return;
-    }
-    if (!title.hidden) {
-      if (navUp) selectTitle(titleSel - 1);
-      if (navDown) selectTitle(titleSel + 1);
-      if (down('left', pressed(14) || ax < -0.6)) TITLE_ROWS[titleSel].move?.(-1);
-      if (down('right', pressed(15) || ax > 0.6)) TITLE_ROWS[titleSel].move?.(1);
-      if (a) {
-        pad.prev.up = true; // the same press must not also jump
-        titleEnter();
-      }
-      if (down('x', pressed(2))) startRun(true);
-      if (start || view) openSettings();
-      if (b) closeGame();
-      return;
-    }
-    if (!state.running) {
-      if (a && !gate.hidden) gateBtn.click();
-      if (b) closeGame();
-      return;
-    }
-    if (prevSong || nextSong) {
-      skipSong(nextSong ? 1 : -1);
-      return;
-    }
-    if (paused) {
-      if (navUp) selectPause(pauseSel - 1);
-      if (navDown) selectPause(pauseSel + 1);
-      if (down('left', pressed(14) || ax < -0.6)) pauseMove(-1);
-      if (down('right', pressed(15) || ax > 0.6)) pauseMove(1);
-      if (a) {
-        pad.prev.up = true;
-        pauseEnter();
-      }
-      if (down('y', pressed(3)) || b) setPaused(false);
-      if (start) setPaused(false);
-      if (view) openSettings();
-      return;
-    }
     // Guitar Hero style: the left, top and right face buttons are the frets for lanes 1, 2 and 3.
     // The stick and D-pad steer at the same time, so either style works mid-song.
-    if (down('x', pressed(2))) state.lane(0);
-    if (down('y', pressed(3))) state.lane(1);
-    if (b) state.lane(2);
-    if (start || view) setPaused(true);
-    if (view) openSettings();
+    if (padDown('x', p.on(2))) state.lane(0);
+    if (padDown('y', p.on(3))) state.lane(1);
+    if (p.b) state.lane(2);
+    if (p.start || p.view) setPaused(true);
+    if (p.view) openSettings();
     // Past a small dead zone the camera follows the stick, and comes back when it is let go.
-    const far = Math.hypot(lx, ly);
+    const far = Math.hypot(p.lx, p.ly);
     if (world && far > 0.15) {
       const k = (Math.min(1, far) - 0.15) / 0.85 / far;
-      world.look.x = lx * k;
-      world.look.y = ly * k;
+      world.look.x = p.lx * k;
+      world.look.y = p.ly * k;
     }
-    if (down('left', pressed(14))) state.move(-1);
-    if (down('right', pressed(15))) state.move(1);
-    if (Math.abs(ax) <= 0.42 - sens * 0.3) pad.letGo = false;
+    if (padDown('left', p.on(14))) state.move(-1);
+    if (padDown('right', p.on(15))) state.move(1);
+    steerStick(p.ax, sens);
+    const jump = p.on(0) || p.on(12) || p.ay < -(0.85 - sens * 0.35);
+    if (jump !== !!pad.prev.up) state.up(jump);
+    pad.prev.up = jump;
+    if (p.navDown) state.land();
+    if (padDown('lb', p.on(4))) nudgeOffset(-0.01);
+    if (padDown('rb', p.on(5))) nudgeOffset(0.01);
+  }
+
+  /** The left stick steers by lanes or freely, as set in the settings. */
+  function steerStick(ax: number, sens: number) {
+    const dz = 0.42 - sens * 0.3;
+    const past = Math.abs(ax) > dz;
+    if (!past) pad.letGo = false;
     if (settings.stickMode !== 'analog') {
       // Held left: lane 1, held right: lane 3, at rest: the middle. Only a change of zone moves the ship,
       // so the D-pad and the fret buttons still work while the stick rests. A small gap keeps the edge from flickering.
@@ -1788,10 +1835,9 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
         pad.zone = z;
         state.lane(z + 1);
       }
-    } else if (pad.letGo && Math.abs(ax) > 0.42 - sens * 0.3) {
+    } else if (past) {
       // Held since before the rating began: that was for a gem, not for a like.
-    } else if (Math.abs(ax) > 0.42 - sens * 0.3) {
-      const dz = 0.42 - sens * 0.3;
+      if (pad.letGo) return;
       const x = Math.sign(ax) * Math.min(1, Math.pow((Math.abs(ax) - dz) / (1 - dz), 2.2 - sens * 1.3) * (1 + sens * 0.5));
       const snapped = Math.round(x);
       state.analog((snapped + (x - snapped) * (0.25 + sens * 0.75)) / 1.2);
@@ -1800,12 +1846,6 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       pad.stick = false;
       state.analog(null);
     }
-    const up = pressed(0) || pressed(12) || ay < -(0.85 - sens * 0.35);
-    if (up !== !!pad.prev.up) state.up(up);
-    pad.prev.up = up;
-    if (navDown) state.land();
-    if (down('lb', pressed(4))) nudgeOffset(-0.01);
-    if (down('rb', pressed(5))) nudgeOffset(0.01);
   }
 
   function rumble(kind: 'hit' | 'milestone' | 'crash' | 'land') {
