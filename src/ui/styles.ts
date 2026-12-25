@@ -70,10 +70,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .icon:hover, .icon.on { background: rgba(255,255,255,.18); }
 .icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Menus: a tilted column of light on the left. The shade behind it belongs to the picture, not to a card. */
+/* Menus: a tilted column of light on the left. The shade behind it belongs to the picture, not to a card.
+   The console keeps its width in a smaller window, so the shade has a smallest size in px too. */
 .menu { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; padding: 24px clamp(28px, 4.6vw, 76px);
   perspective: 1500px; perspective-origin: 40% 50%; pointer-events: none;
-  background: linear-gradient(90deg, rgba(8, 14, 34, .86) 0, rgba(8, 14, 34, .7) 24%, rgba(8, 14, 34, .28) 44%, transparent 60%); }
+  background: linear-gradient(90deg, rgba(8, 14, 34, .86) 0, rgba(8, 14, 34, .7) max(24%, 346px), rgba(8, 14, 34, .28) max(44%, 634px), transparent max(60%, 864px)); }
 .console { pointer-events: auto; display: flex; flex-direction: column; gap: 20px; width: 480px; max-width: 100%;
   transform: rotateY(9deg); transform-origin: 0 50%; position: relative; }
 .menu.in { animation: fade .5s ease both; }
@@ -104,7 +105,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .opt.sel .optl { color: var(--text); }
 /* Choices are plain words: the picked one is bright and stands on a bar of the lane color. */
 .opt .seg { flex: 1; background: none; padding: 0; gap: 20px; }
-.opt .seg button { flex: none; position: relative; padding: 9px 0; font: 600 14.5px/1 var(--display); letter-spacing: -.01em; color: rgba(255,255,255,.55); border-radius: 4px; }
+.opt .seg button { flex: none; position: relative; padding: 9px 0; font: 600 14.5px/1 var(--display); letter-spacing: -.01em; color: rgba(255,255,255,.7); border-radius: 4px; }
 .opt .seg button:hover { color: var(--text); }
 .opt .seg button.on { background: none; color: var(--text); }
 .opt .seg button.on::after { content: ''; position: absolute; left: 0; right: 0; bottom: 1px; height: 3px; border-radius: 2px; background: var(--l1); }
