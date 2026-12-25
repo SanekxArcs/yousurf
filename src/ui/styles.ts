@@ -328,6 +328,14 @@ canvas { touch-action: none; }
 .narrow .hint { margin-top: 0; }
 .narrow .panel { left: 10px; right: 10px; width: auto; }
 .narrow .tabs { overflow-x: auto; scrollbar-width: none; }
+/* All six tabs fit at 360px. The phone app has its own, bigger tabs and legend. */
+.narrow:not(.phone) .tabs { gap: 0; justify-content: space-between; }
+.narrow:not(.phone) .tabs button { padding: 9px 5px 10px; }
+/* The keys take a second line instead of running off both sides. */
+.narrow:not(.phone) .hudlegend { width: max-content; max-width: 94%; }
+.narrow:not(.phone) .hudlegend .legend { flex-wrap: wrap; justify-content: center; gap: 6px 14px; }
+/* Above the two lines of keys */
+.narrow:not(.phone) .sync, .narrow:not(.phone) .toast { bottom: 96px; }
 .narrow .result { width: 92%; padding: 14px; gap: 12px; }
 .narrow .result > div:last-child { min-width: 0; }
 .narrow .grade { font-size: 60px; min-width: 56px; }
