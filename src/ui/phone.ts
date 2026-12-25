@@ -352,6 +352,13 @@ export const PHONE_CSS = `
   .phone .rowbtn:first-child { height: 52px; margin-bottom: 8px; }
   .phone .transport { padding-bottom: 6px; }
   .phone .transport button { height: 50px; }
+  /* Low screen: the short rows stand in pairs, so the way out is in sight without scrolling. */
+  .phone .rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .phone .rows > :is(.rowbtn:first-child, .transport, .rowbtn:last-child) { grid-column: 1 / -1; }
+  .phone .rowbtn:not(:first-child) b { font-size: 15px; white-space: nowrap; }
+  /* The ring is drawn around the row, in the gap, so the focused label keeps its place and its width. */
+  .phone.padded .rowbtn.sel:not(:first-child) { outline: 0; padding: 0; }
+  .phone.padded .rowbtn.sel:not(:first-child)::after { content: ''; position: absolute; inset: 0 -7px; border-radius: 14px; outline: 3px solid var(--l1); }
   .phone .result { top: calc(var(--top) + 64px); }
   /* The thumbs are at the sides here, and the middle is where the road is. */
   .marks:not(.drag) span { left: -50%; }
