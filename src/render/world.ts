@@ -99,6 +99,8 @@ export class World {
   private scenery: Scenery;
   private notes: Notes;
   private fx: Fx;
+  /** An upright phone: the title camera puts the ship above the menu. */
+  private tall = false;
   private hud: Hud3D;
   private portal: Portal;
   private events: RoadEvents;
@@ -293,7 +295,9 @@ export class World {
     this.sp.pixelRatio = pr;
     this.sun.castShadow = this.quality === 'high';
     this.camera.aspect = r.width / r.height;
-    this.hud.tall = this.camera.aspect < 0.8;
+    this.tall = this.camera.aspect < 0.8;
+    // Below this the plates beside the road run off the screen.
+    this.hud.above = this.camera.aspect < 1.3;
     this.camera.updateProjectionMatrix();
   }
 
@@ -498,10 +502,10 @@ export class World {
       this.camera.updateProjectionMatrix();
     }
 
-    if ((this.hud.tall || this.phone) && this.show > 0.002) {
+    if ((this.tall || this.phone) && this.show > 0.002) {
       const k = this.show * this.show * (3 - 2 * this.show);
       this.aside = lerp(this.aside, this.shot === 'ship' ? 0.1 : 0, damp(3, dt));
-      if (this.hud.tall) this.camera.setViewOffset(this.W, this.H, this.W * (0.06 + this.aside) * k, this.H * 0.29 * k, this.W, this.H);
+      if (this.tall) this.camera.setViewOffset(this.W, this.H, this.W * (0.06 + this.aside) * k, this.H * 0.29 * k, this.W, this.H);
       else this.camera.setViewOffset(this.W, this.H, this.W * (this.aside - 0.17) * k, 0, this.W, this.H);
     } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
 
@@ -510,6 +514,7 @@ export class World {
     this.sun.position.copy(sp.sunDir).multiplyScalar(60).add(this.sun.target.position);
 
     this.updateShip(now, dt, rush);
+    this.hud.sign = this.portal.signShown;
     for (const p of this.parts) p.update(dt, idle);
 
     this.bloom.strength = 0.2 + st.drop * 0.1 + st.pulse * 0.03 + rush * 0.08 + sp.flow * 0.06;

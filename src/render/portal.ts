@@ -202,6 +202,11 @@ export class Portal implements Part {
     }
   }
 
+  /** The banner with the next song is on screen. */
+  get signShown() {
+    return this.group.visible && this.sign.visible;
+  }
+
   close() {
     this.t = NaN;
     this.group.visible = false;
