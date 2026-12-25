@@ -329,15 +329,7 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
       'header',
       {},
       panelTitle,
-      el('button', {
-        text: 'Reset all',
-        onclick: () => {
-          Object.assign(settings, DEFAULTS);
-          applySettings();
-          save({ settings });
-          toast('Settings are back to defaults', 1800);
-        },
-      }),
+      el('button', { text: 'Reset all', onclick: () => resetSettings() }),
       el('button', { text: 'Done', onclick: () => togglePanel(false) })
     ),
     tabsEl,
@@ -961,6 +953,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   /** Phone: one long page, and the tabs jump to its parts. Rows for devices that aren't there are left out. */
   const phoneParts = () => TABS.filter((t) => t.id !== 'history');
+  /** The sheet is that long page now. The history is a page of its own on the phone too. */
+  const onePage = () => isPhone && tab !== 'history';
   const forPhone = (r: Row) => r.key !== 'mouse' && (!!curPad || !['stickMode', 'stick', 'rumble', 'jump'].includes(r.key));
   const forDesktop = (r: Row) => !['touch', 'marks'].includes(r.key);
 
@@ -970,100 +964,136 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
     if (part) panelBody.scrollTo({ top: panelBody.scrollTop + part.getBoundingClientRect().top - panelBody.getBoundingClientRect().top, behavior: 'smooth' });
   }
 
-  function renderPanel() {
-    panelTitle.textContent = isPhone && tab === 'history' ? 'History' : 'Settings';
-    tabsEl.hidden = isPhone && tab === 'history';
-    if (isPhone && tab !== 'history') {
-      tabsEl.replaceChildren(...phoneParts().map((t) => el('button', { text: t.label, onclick: () => jumpTo(t.id) })));
-    } else tabsEl.replaceChildren(
-      ...TABS.map((t) =>
-        el('button', {
-          class: t.id === tab ? 'on' : '',
-          role: 'tab',
-          'aria-selected': String(t.id === tab),
-          text: t.label,
-          onclick: () => {
-            tab = t.id;
-            capture = null; // a key slot waiting on another tab would eat the next key press
-            navSel = 0;
-            panelBody.scrollTop = 0;
-            renderPanel();
-          },
-        })
-      )
+  function resetSettings() {
+    Object.assign(settings, DEFAULTS);
+    applySettings();
+    save({ settings });
+    toast('Settings are back to defaults', 1800);
+  }
+
+  type NavItem = { el: HTMLElement; move?: (d: number) => void; press?: () => void };
+  /** One piece of the sheet, and what the arrow keys can choose in it, in the same order as on screen. */
+  type PanelRow = { node: HTMLElement; nav?: NavItem[] };
+
+  /** A button that asks for a second press before it does something that can't be undone. */
+  function confirmButton(text: string, again: string, fn: () => void): PanelRow {
+    let sure = false;
+    const b = el('button', {
+      class: 'reset-keys',
+      text,
+      onclick: () => {
+        if (!sure) {
+          sure = true;
+          b.textContent = again;
+          return;
+        }
+        fn();
+      },
+    });
+    return { node: b, nav: [{ el: b, press: () => b.click() }] };
+  }
+
+  function toggleRow(item: Row, lbl: HTMLElement): PanelRow {
+    const v = settings[item.key];
+    const sw = el('button', { class: `switch${v ? ' on' : ''}`, role: 'switch', 'aria-checked': String(!!v), 'aria-label': item.label });
+    const flip = () => setSetting(item.key, !settings[item.key] as never);
+    sw.addEventListener('click', flip);
+    const row = el('div', { class: 'row' }, lbl, sw);
+    return { node: row, nav: [{ el: row, move: flip, press: flip }] };
+  }
+
+  function segRow(item: Row, lbl: HTMLElement): PanelRow {
+    const v = settings[item.key];
+    const seg = el(
+      'div',
+      { class: item.options!.length > 4 ? 'seg many' : 'seg' },
+      ...item.options!.map(([val, text]) => {
+        const b = el('button', { class: v === val ? 'on' : '', 'aria-pressed': String(v === val), text });
+        b.addEventListener('click', () => setSetting(item.key, val as never));
+        return b;
+      })
     );
-    const scrollTop = panelBody.scrollTop;
-    const rows: Node[] = [];
-    navItems = [];
-    const parts = isPhone && tab !== 'history' ? phoneParts() : [TABS.find((t) => t.id === tab)!];
-    const items = parts.flatMap((t) => (isPhone && tab !== 'history' ? [t.label, ...t.rows.filter(forPhone)] : t.rows.filter(isPhone ? forPhone : forDesktop)));
-    for (const item of items) {
-      if (typeof item === 'string') {
-        rows.push(el('h3', { class: 'sect', 'data-part': parts.find((t) => t.label === item)!.id, text: item }));
-        continue;
-      }
-      const help = typeof item.help === 'function' ? item.help() : item.help;
-      const lbl = el('div', { class: 'lbl' }, item.label, ...(help ? [el('small', { text: help })] : []));
-      const v = settings[item.key];
-      if (item.type === 'toggle') {
-        const sw = el('button', { class: `switch${v ? ' on' : ''}`, role: 'switch', 'aria-checked': String(!!v), 'aria-label': item.label });
-        const flip = () => setSetting(item.key, !settings[item.key] as never);
-        sw.addEventListener('click', flip);
-        const row = el('div', { class: 'row' }, lbl, sw);
-        rows.push(row);
-        navItems.push({ el: row, move: flip, press: flip });
-      } else if (item.type === 'seg') {
-        const seg = el(
-          'div',
-          { class: item.options!.length > 4 ? 'seg many' : 'seg' },
-          ...item.options!.map(([val, text]) => {
-            const b = el('button', { class: v === val ? 'on' : '', 'aria-pressed': String(v === val), text });
-            b.addEventListener('click', () => setSetting(item.key, val as never));
-            return b;
-          })
-        );
-        const row = el('div', { class: 'row stack' }, lbl, seg);
-        rows.push(row);
-        const vals = item.options!.map(([val]) => val);
-        const at = () => Math.max(0, vals.indexOf(String(settings[item.key])));
-        navItems.push({
-          el: row,
-          move: (d) => {
-            const j = Math.max(0, Math.min(vals.length - 1, at() + d));
-            if (j !== at()) setSetting(item.key, vals[j] as never);
-          },
-          press: () => setSetting(item.key, vals[(at() + 1) % vals.length] as never),
+    const row = el('div', { class: 'row stack' }, lbl, seg);
+    const vals = item.options!.map(([val]) => val);
+    const at = () => Math.max(0, vals.indexOf(String(settings[item.key])));
+    const nav: NavItem = {
+      el: row,
+      move: (d) => {
+        const j = Math.max(0, Math.min(vals.length - 1, at() + d));
+        if (j !== at()) setSetting(item.key, vals[j] as never);
+      },
+      press: () => setSetting(item.key, vals[(at() + 1) % vals.length] as never),
+    };
+    return { node: row, nav: [nav] };
+  }
+
+  function rangeRow(item: Row, lbl: HTMLElement): PanelRow {
+    const toUi = item.toUi || ((x: number) => x);
+    const fromUi = item.fromUi || ((x: number) => x);
+    const fmt = item.fmt || String;
+    const n0 = toUi(settings[item.key] as number);
+    const out = el('output', { text: fmt(n0) });
+    const input = el('input', { type: 'range', min: item.min!, max: item.max!, step: item.step!, value: n0, 'aria-label': item.label });
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      out.textContent = fmt(n);
+      (settings[item.key] as number) = fromUi(n);
+      state.offset = settings.offset;
+    });
+    input.addEventListener('change', () => save({ settings }));
+    const row = el('div', { class: 'row stack' }, lbl, el('div', { class: 'range' }, input, out));
+    const nav: NavItem = {
+      el: row,
+      move: (d) => {
+        const n = Math.max(item.min!, Math.min(item.max!, toUi(settings[item.key] as number) + d * item.step!));
+        setSetting(item.key, fromUi(n) as never);
+      },
+    };
+    return { node: row, nav: [nav] };
+  }
+
+  function settingRow(item: Row): PanelRow {
+    const help = typeof item.help === 'function' ? item.help() : item.help;
+    const lbl = el('div', { class: 'lbl' }, item.label, ...(help ? [el('small', { text: help })] : []));
+    if (item.type === 'toggle') return toggleRow(item, lbl);
+    if (item.type === 'seg') return segRow(item, lbl);
+    return rangeRow(item, lbl);
+  }
+
+  /** The end of the Controls tab: the keys that can be changed, the ones that can't, and the gamepad. */
+  function keyRows(): PanelRow[] {
+    const name = padName();
+    const binds = ACTIONS.map(([action, label]) => {
+      const list = settings.binds[action] || [];
+      const slots = [0, 1].map((slot) => {
+        const waiting = capture?.action === action && capture.slot === slot;
+        const code = list[slot];
+        const b = el('button', {
+          class: `key${waiting ? ' wait' : code ? '' : ' empty'}`,
+          'aria-label': `${label}, key ${slot + 1}: ${code ? keyName(code) : 'none'}`,
+          text: waiting ? 'Press a key' : code ? keyName(code) : '+',
         });
-      } else {
-        const toUi = item.toUi || ((x: number) => x);
-        const fromUi = item.fromUi || ((x: number) => x);
-        const fmt = item.fmt || String;
-        const n0 = toUi(v as number);
-        const out = el('output', { text: fmt(n0) });
-        const input = el('input', { type: 'range', min: item.min!, max: item.max!, step: item.step!, value: n0, 'aria-label': item.label });
-        input.addEventListener('input', () => {
-          const n = Number(input.value);
-          out.textContent = fmt(n);
-          (settings[item.key] as number) = fromUi(n);
-          state.offset = settings.offset;
+        b.addEventListener('click', () => {
+          capture = waiting ? null : { action, slot };
+          renderPanel();
         });
-        input.addEventListener('change', () => save({ settings }));
-        const row = el('div', { class: 'row stack' }, lbl, el('div', { class: 'range' }, input, out));
-        rows.push(row);
-        navItems.push({
-          el: row,
-          move: (d) => {
-            const n = Math.max(item.min!, Math.min(item.max!, toUi(settings[item.key] as number) + d * item.step!));
-            setSetting(item.key, fromUi(n) as never);
-          },
-        });
-      }
-    }
-    if (tab === 'controls' && !isPhone) {
-      const name = padName();
-      const resetKeys = el('button', { class: 'reset-keys', text: 'Reset keys', onclick: () => setBinds({ ...DEFAULT_BINDS }) });
-      rows.push(
-        el(
+        return b;
+      });
+      const node = el('div', { class: 'bind' }, el('span', { text: label }), el('div', { class: 'keys' }, ...slots));
+      const nav: NavItem = {
+        el: node,
+        move: (d) => {
+          navSlot = Math.max(0, Math.min(1, navSlot + d));
+          markNav();
+        },
+        press: () => slots[navSlot].click(),
+      };
+      return { node, nav };
+    });
+    const resetKeys = el('button', { class: 'reset-keys', text: 'Reset keys', onclick: () => setBinds({ ...DEFAULT_BINDS }) });
+    return [
+      {
+        node: el(
           'div',
           { class: 'row stack' },
           el(
@@ -1072,139 +1102,118 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
             'Keys',
             el('small', { text: 'Click a key, then press the new one. Esc cancels, Backspace clears. Each action takes up to two keys.' })
           ),
-          el(
-            'div',
-            { class: 'binds' },
-            ...ACTIONS.map(([action, label]) => {
-              const list = settings.binds[action] || [];
-              const slots = [0, 1].map((slot) => {
-                const waiting = capture?.action === action && capture.slot === slot;
-                const code = list[slot];
-                const b = el('button', {
-                  class: `key${waiting ? ' wait' : code ? '' : ' empty'}`,
-                  'aria-label': `${label}, key ${slot + 1}: ${code ? keyName(code) : 'none'}`,
-                  text: waiting ? 'Press a key' : code ? keyName(code) : '+',
-                });
-                b.addEventListener('click', () => {
-                  capture = waiting ? null : { action, slot };
-                  renderPanel();
-                });
-                return b;
-              });
-              const row = el('div', { class: 'bind' }, el('span', { text: label }), el('div', { class: 'keys' }, ...slots));
-              navItems.push({
-                el: row,
-                move: (d) => {
-                  navSlot = Math.max(0, Math.min(1, navSlot + d));
-                  markNav();
-                },
-                press: () => slots[navSlot].click(),
-              });
-              return row;
-            })
-          ),
+          el('div', { class: 'binds' }, ...binds.map((b) => b.node)),
           resetKeys
         ),
-        el('div', { class: 'row stack help' }, el('div', { class: 'lbl', text: 'Other keys' }), legend(KEYS_FIXED)),
-        el(
+        nav: [...binds.map((b) => b.nav), { el: resetKeys, press: () => resetKeys.click() }],
+      },
+      { node: el('div', { class: 'row stack help' }, el('div', { class: 'lbl', text: 'Other keys' }), legend(KEYS_FIXED)) },
+      {
+        node: el(
           'div',
           { class: 'row stack help' },
           el('div', { class: 'lbl' }, 'Gamepad', el('small', { text: name ? `Connected: ${name}` : 'Press any button on your gamepad to connect it.' })),
           legend(flying(padHelp()))
-        )
+        ),
+      },
+    ];
+  }
+
+  function historyRows(): PanelRow[] {
+    const n = history.length;
+    const count = el(
+      'div',
+      { class: 'row' },
+      el('div', { class: 'lbl' }, n ? `${n} ${n === 1 ? 'song' : 'songs'} finished` : 'No finished songs yet', el('small', { text: 'Songs you played from start to end. Skipped or partly played ones and Watch are not here.' }))
+    );
+    const songs = history.map((h): PanelRow => {
+      const [letter, color] = gradeOf(h.acc);
+      const grade = el('b', { class: 'hg', text: letter });
+      grade.style.color = color;
+      const when = new Date(h.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      const row = el(
+        'div',
+        { class: 'row hist' },
+        h.art ? el('img', { src: h.art, alt: '', loading: 'lazy' }) : el('span', { class: 'noart' }),
+        el('div', { class: 'lbl' }, el('div', { class: 'ht', text: h.title }), el('small', { text: h.artist }), el('small', { text: `${MODES[h.mode]?.label || h.mode} · ${when}` })),
+        el('div', { class: 'hs' }, el('b', { text: h.score.toLocaleString() }), el('small', { text: `${h.acc}% · combo ${h.combo}` })),
+        grade
       );
-      navItems.push({ el: resetKeys, press: () => resetKeys.click() });
+      return { node: row, nav: [{ el: row }] };
+    });
+    const clear = () => {
+      history = [];
+      save({ history });
+      renderPanel();
+    };
+    return [{ node: count }, ...songs, ...(n ? [confirmButton('Clear history', 'Press again to clear it for good', clear)] : [])];
+  }
+
+  function aboutRows(): PanelRow[] {
+    const version = app?.version() || ext?.runtime?.getManifest?.().version;
+    return [
+      { node: el('div', { class: 'row' }, el('div', { class: 'about' }, mark(), 'YouSurf'), el('small', { text: version ? `Version ${version}` : 'Development build' })) },
+      ...ABOUT.map(({ title: head, text, links }): PanelRow => {
+        const as = links.map(([label, href]) => el('a', { class: 'bind', href, target: '_blank', rel: 'noopener noreferrer' }, label));
+        return {
+          node: el('div', { class: 'row stack' }, el('div', { class: 'lbl' }, head, el('small', { text })), el('div', { class: 'links' }, ...as)),
+          nav: as.map((a) => ({ el: a, press: () => a.click() })),
+        };
+      }),
+    ];
+  }
+
+  /** Everything in the sheet for the open tab, or for the whole long page on the phone. */
+  function panelRows(): PanelRow[] {
+    if (onePage()) {
+      return phoneParts().flatMap((t) => [
+        // Before the About part, which is the last heading.
+        ...(t.id === 'about' ? [confirmButton('Reset all settings', 'Tap again to reset them', resetSettings)] : []),
+        { node: el('h3', { class: 'sect', 'data-part': t.id, text: t.label }) },
+        ...t.rows.filter(forPhone).map(settingRow),
+        ...(t.id === 'about' ? aboutRows() : []),
+      ]);
     }
-    if (tab === 'history') {
-      const n = history.length;
-      rows.push(
-        el(
-          'div',
-          { class: 'row' },
-          el('div', { class: 'lbl' }, n ? `${n} ${n === 1 ? 'song' : 'songs'} finished` : 'No finished songs yet', el('small', { text: 'Songs you played from start to end. Skipped or partly played ones and Watch are not here.' }))
-        )
-      );
-      for (const h of history) {
-        const [letter, color] = gradeOf(h.acc);
-        const grade = el('b', { class: 'hg', text: letter });
-        grade.style.color = color;
-        const when = new Date(h.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        const row = el(
-          'div',
-          { class: 'row hist' },
-          h.art ? el('img', { src: h.art, alt: '', loading: 'lazy' }) : el('span', { class: 'noart' }),
-          el('div', { class: 'lbl' }, el('div', { class: 'ht', text: h.title }), el('small', { text: h.artist }), el('small', { text: `${MODES[h.mode]?.label || h.mode} · ${when}` })),
-          el('div', { class: 'hs' }, el('b', { text: h.score.toLocaleString() }), el('small', { text: `${h.acc}% · combo ${h.combo}` })),
-          grade
-        );
-        rows.push(row);
-        navItems.push({ el: row });
-      }
-      if (n) {
-        let sure = false;
-        const clear = el('button', {
-          class: 'reset-keys',
-          text: 'Clear history',
-          onclick: () => {
-            if (!sure) {
-              sure = true;
-              clear.textContent = 'Press again to clear it for good';
-              return;
-            }
-            history = [];
-            save({ history });
-            renderPanel();
-          },
-        });
-        rows.push(clear);
-        navItems.push({ el: clear, press: () => clear.click() });
-      }
+    if (tab === 'history') return historyRows();
+    if (tab === 'about') return aboutRows();
+    const rows = TABS.find((t) => t.id === tab)!.rows.filter(forDesktop).map(settingRow);
+    return tab === 'controls' ? [...rows, ...keyRows()] : rows;
+  }
+
+  function showTab(id: string) {
+    tab = id;
+    capture = null; // a key slot waiting on another tab would eat the next key press
+    navSel = 0;
+    panelBody.scrollTop = 0;
+    renderPanel();
+  }
+
+  function renderTabs() {
+    panelTitle.textContent = isPhone && tab === 'history' ? 'History' : 'Settings';
+    tabsEl.hidden = isPhone && tab === 'history';
+    if (onePage()) {
+      tabsEl.replaceChildren(...phoneParts().map((t) => el('button', { text: t.label, onclick: () => jumpTo(t.id) })));
+      return;
     }
-    if (isPhone && tab !== 'history') {
-      let sure = false;
-      const reset = el('button', {
-        class: 'reset-keys',
-        text: 'Reset all settings',
-        onclick: () => {
-          if (!sure) {
-            sure = true;
-            reset.textContent = 'Tap again to reset them';
-            return;
-          }
-          Object.assign(settings, DEFAULTS);
-          applySettings();
-          save({ settings });
-          toast('Settings are back to defaults', 1800);
-        },
-      });
-      // Before the About part, which is the last heading.
-      rows.splice(rows.length - 1, 0, reset);
-      navItems.push({ el: reset, press: () => reset.click() });
-    }
-    if (tab === 'about' || (isPhone && tab !== 'history')) {
-      const version = app?.version() || ext?.runtime?.getManifest?.().version;
-      rows.push(el('div', { class: 'row' }, el('div', { class: 'about' }, mark(), 'YouSurf'), el('small', { text: version ? `Version ${version}` : 'Development build' })));
-      for (const { title: head, text, links } of ABOUT) {
-        rows.push(
-          el(
-            'div',
-            { class: 'row stack' },
-            el('div', { class: 'lbl' }, head, el('small', { text })),
-            el(
-              'div',
-              { class: 'links' },
-              ...links.map(([label, href]) => {
-                const a = el('a', { class: 'bind', href, target: '_blank', rel: 'noopener noreferrer' }, label);
-                navItems.push({ el: a, press: () => a.click() });
-                return a;
-              })
-            )
-          )
-        );
-      }
-    }
-    navItems.push({ el: panelTip, press: () => panelTip.click() });
-    panelBody.replaceChildren(...rows);
+    tabsEl.replaceChildren(
+      ...TABS.map((t) =>
+        el('button', {
+          class: t.id === tab ? 'on' : '',
+          role: 'tab',
+          'aria-selected': String(t.id === tab),
+          text: t.label,
+          onclick: () => showTab(t.id),
+        })
+      )
+    );
+  }
+
+  function renderPanel() {
+    renderTabs();
+    const scrollTop = panelBody.scrollTop;
+    const rows = panelRows();
+    navItems = [...rows.flatMap((r) => r.nav ?? []), { el: panelTip, press: () => panelTip.click() }];
+    panelBody.replaceChildren(...rows.map((r) => r.node));
     panelBody.scrollTop = scrollTop;
     navSel = Math.max(0, Math.min(navItems.length - 1, navSel));
     markNav();
@@ -1212,7 +1221,6 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
 
   // The sheet from a gamepad or the arrow keys: up and down choose a row, left and right change it,
   // A / Enter toggles or picks the next value, LB / RB switch tabs.
-  type NavItem = { el: HTMLElement; move?: (d: number) => void; press?: () => void };
   let navItems: NavItem[] = [];
   let navSel = 0;
   /** Which of the two key slots is chosen on a key binding row. */
@@ -1244,12 +1252,8 @@ export function mountYouSurf(opts: { rootId?: string } = {}) {
   }
   function switchTab(d: number) {
     const i = TABS.findIndex((t) => t.id === tab);
-    tab = TABS[(i + d + TABS.length) % TABS.length].id;
-    capture = null;
-    navSel = 0;
     navOn = true;
-    panelBody.scrollTop = 0;
-    renderPanel();
+    showTab(TABS[(i + d + TABS.length) % TABS.length].id);
   }
   panel.addEventListener('pointermove', () => {
     if (!navOn) return;
