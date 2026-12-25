@@ -319,7 +319,11 @@ export const PHONE_CSS = `
 .thumb { position: fixed; left: -36px; top: -36px; width: 72px; height: 72px; border-radius: 50%; border: 3px solid var(--text); opacity: .4; }
 .thumb[hidden] { display: none; }
 .phone .rate { top: calc(var(--top) + 60px); bottom: auto; width: calc(100% - 24px); max-width: 460px; }
+/* Below the notch, like the rest of the top edge. */
+.phone .result { top: calc(var(--top) + 50px); }
 .phone .toast { bottom: auto; top: calc(var(--top) + 64px); width: max-content; font-size: 15px; }
+/* The result card is at the top too: the message goes below it, to the bottom edge, and lets the thumbs through. */
+.phone .result:not([hidden]) ~ .toast { top: auto; bottom: max(8px, env(safe-area-inset-bottom)); pointer-events: none; }
 .phone .gate { justify-content: flex-end; padding: 0 var(--pad) 40px; background: linear-gradient(0deg, var(--deck), rgba(10,16,36,.5)); }
 .phone .gate .go { align-self: stretch; justify-content: center; }
 
@@ -348,6 +352,7 @@ export const PHONE_CSS = `
   .phone .rowbtn:first-child { height: 52px; margin-bottom: 8px; }
   .phone .transport { padding-bottom: 6px; }
   .phone .transport button { height: 50px; }
+  .phone .result { top: calc(var(--top) + 64px); }
   /* The thumbs are at the sides here, and the middle is where the road is. */
   .marks:not(.drag) span { left: -50%; }
   .cell.up:nth-child(2):not(.on) i { opacity: .16; }

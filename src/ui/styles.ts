@@ -222,7 +222,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 @keyframes burn { from { opacity: .95; } to { opacity: 0; } }
 
 /* Results */
-.result { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 20px;
+/* At the top edge: the score plates fly right below it. */
+.result { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 20px;
   padding: 18px 30px 18px 22px; border-radius: 20px; pointer-events: none; background: var(--surface);
   box-shadow: 0 20px 60px rgba(4,8,24,.45); animation: drop .4s cubic-bezier(.2,.8,.2,1); max-width: 90%; }
 @keyframes drop { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
@@ -336,7 +337,8 @@ canvas { touch-action: none; }
 .narrow:not(.phone) .hudlegend .legend { flex-wrap: wrap; justify-content: center; gap: 6px 14px; }
 /* Above the two lines of keys */
 .narrow:not(.phone) .sync, .narrow:not(.phone) .toast { bottom: 96px; }
-.narrow .result { width: 92%; padding: 14px; gap: 12px; }
+/* Nearly full width here, so it goes below the icon buttons. */
+.narrow .result { top: 76px; width: 92%; padding: 14px; gap: 12px; }
 .narrow .result > div:last-child { min-width: 0; }
 .narrow .grade { font-size: 60px; min-width: 56px; }
 .narrow .stats { gap: 14px; }
